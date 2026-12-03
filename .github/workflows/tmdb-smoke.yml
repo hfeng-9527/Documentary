@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 10
     environment: tmdb-smoke
     env:
-      DATA_DIR: ${{ runner.temp }}/documentary-tmdb-smoke
+      DATA_DIR: /tmp/documentary-tmdb-smoke
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
