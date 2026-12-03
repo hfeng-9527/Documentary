@@ -1,0 +1,53 @@
+name: NOVA live TMDB smoke test
+on:
+  push:
+    branches: [verify/v0.1-tmdb]
+    paths: [.github/workflows/tmdb-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  nova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: tmdb-smoke
+    env:
+      DATA_DIR: ${{ runner.temp }}/documentary-tmdb-smoke
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --no-dev
+      - run: uv run --no-sync doc db upgrade
+      - name: Verify NOVA without writing catalog data
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          set -eu
+          if [ -z "${TMDB_API_KEY:-}" ]; then
+            echo "::error::TMDB_API_KEY is not configured for tmdb-smoke"
+            exit 1
+          fi
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if ! uv run --no-sync doc discover --source tmdb --series nova --dry-run >"$log" 2>&1; then
+            if grep -q '（401）' "$log"; then
+              echo "::error::TMDB rejected the credential (401)"
+            else
+              echo "::error::NOVA live TMDB dry run failed; raw output withheld"
+            fi
+            exit 1
+          fi
+          grep -Eq '合计会新增 [1-9][0-9]* 条' "$log"
+          uv run --no-sync python - <<'PY'
+          import os, sqlite3
+          from pathlib import Path
+          p = Path(os.environ['DATA_DIR'])
+          if (p / 'raw.db').exists():
+              raise SystemExit('Unexpected raw database')
+          with sqlite3.connect(p / 'documentary.db') as db:
+              for table in ('title', 'source_checkpoint', 'run'):
+                  if db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]:
+                      raise SystemExit(f'Unexpected writes to {table}')
+          print('NOVA: live TMDB preview passed; catalog unchanged')
+          PY
