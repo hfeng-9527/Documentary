@@ -85,15 +85,15 @@ jobs:
                   raise SystemExit(0)
               checkpoints = {row[0] for row in db.execute('SELECT scope_key FROM source_checkpoint WHERE last_success_at IS NOT NULL')}
               assert checkpoints == expected, checkpoints
-              refs = [row[0] for row in db.execute("SELECT external_id FROM external_ref WHERE source='tmdb' AND external_id LIKE 'tv/%' ORDER BY external_id")]
-              assert refs and len(refs) == len(set(refs)), 'Missing or duplicate TMDB works'
+              refs = [list(row) for row in db.execute("SELECT r.external_id,t.id FROM external_ref r JOIN title t ON t.id=r.entity_id WHERE r.source='tmdb' AND r.entity_type='title' AND r.external_id LIKE 'tv/%' ORDER BY r.external_id")]
+              assert refs and len(refs) == len({row[0] for row in refs}) == len({row[1] for row in refs}), 'Missing or duplicate TMDB works'
               counts = {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in ('title', 'season', 'episode')}
               assert all(counts.values()), counts
           assert (p / 'raw.db').is_file(), 'Missing archive of upstream responses'
           if phase == 'first':
-              snapshot.write_text(json.dumps(refs))
+              snapshot.write_text(json.dumps({'refs': refs, 'counts': counts}))
           else:
-              assert refs == json.loads(snapshot.read_text()), 'Work IDs changed on immediate replay'
+              assert {'refs': refs, 'counts': counts} == json.loads(snapshot.read_text()), 'Reference mapping or catalog counts changed on immediate replay'
           print('All five source checkpoints passed;', counts)
           PY
           }
@@ -105,3 +105,113 @@ jobs:
           capture replay
           grep -q '合计新增 0 条' "$PILOT_TMP/replay.log"
           snapshot replay
+      - name: Exercise the library from a real browser
+        env:
+          WEB_HOST: 127.0.0.1
+          WEB_PORT: 18080
+        run: |
+          set -eu
+          uvx --from playwright==1.51.0 playwright install --with-deps chromium --only-shell
+          uv run --no-sync doc web >"$RUNNER_TEMP/documentary-web.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 40); do
+            if curl -fsS --noproxy '*' http://127.0.0.1:18080/health 2>/dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -fsS --noproxy '*' http://127.0.0.1:18080/health >/dev/null
+          uv run --no-sync --with playwright==1.51.0 python - <<'PY'
+          import os
+          import re
+          import sqlite3
+          from pathlib import Path
+          
+          from playwright.sync_api import expect, sync_playwright
+          
+          root = 'http://127.0.0.1:18080'
+          with sqlite3.connect(Path(os.environ['DATA_DIR']) / 'documentary.db') as db:
+              work = db.execute("""
+                  SELECT t.id,t.title_zh,t.title_en FROM title t
+                  WHERE t.tracking_status='pending' AND t.series_watch_id IS NULL AND t.kind='series'
+                    AND t.title_zh IS NOT NULL AND t.title_en IS NOT NULL
+                    AND t.title_en != t.title_zh
+                    AND EXISTS (SELECT 1 FROM season s WHERE s.title_id=t.id)
+                  ORDER BY length(t.title_en),t.id LIMIT 1
+              """).fetchone()
+              excluded = db.execute("SELECT id FROM title WHERE tracking_status='pending' AND id != ? ORDER BY id LIMIT 1",(work[0],)).fetchone()[0]
+              series = db.execute("""
+                  SELECT entity_id FROM external_ref WHERE source='tmdb' AND external_id='tv/3562'
+              """).fetchone()[0]
+          
+          def click_htmx(page, button, path):
+              with page.expect_request(lambda req: req.method == 'POST' and req.url == root+path
+                                      and req.headers.get('hx-request') == 'true'):
+                  button.click()
+          
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch()
+              page = browser.new_page()
+              page.route(re.compile(r'^https?://(?!127\.0\.0\.1:18080/)'), lambda route: route.abort())
+              page.goto(root + '/review', wait_until='domcontentloaded')
+              page.wait_for_function('Boolean(window.htmx)')
+              for brand in ('UK-2', 'ST-1'):
+                  expect(page.locator('section.group h2').filter(has_text=brand)).to_have_count(1)
+              id_, zh, en = work
+              for action, key, state in [('include',id_,'已收录'),('exclude',excluded,'已排除')]:
+                  row = page.locator(f'article#t{key}')
+                  if action == 'exclude':
+                      row.locator('input[name=reason]').fill('云端验收样本')
+                  click_htmx(page,row.locator(f'button[value={action}]'),f'/review/{key}')
+                  expect(page.locator('p.done').filter(has=page.locator(f'a[href="/title/{key}"]'))).to_contain_text(state)
+                  page.goto(root+f'/title/{key}',wait_until='domcontentloaded')
+                  expect(page.locator('h1')).to_contain_text(state)
+                  if action == 'exclude':
+                      expect(page.get_by_text('云端验收样本',exact=False).first).to_be_visible()
+                  page.goto(root+'/review',wait_until='domcontentloaded')
+                  page.wait_for_function('Boolean(window.htmx)')
+              for q in (zh,en):
+                  search = page.get_by_role('searchbox',name='搜索')
+                  search.fill(q)
+                  search.press('Enter')
+                  expect(page.locator(f'main a[href="/title/{id_}"]').first).to_be_visible()
+              page.goto(root+f'/title/{id_}',wait_until='domcontentloaded')
+              page.wait_for_function('Boolean(window.htmx)')
+              form=page.locator('#library form[hx-post^="/library/season/"]').first
+              path=form.get_attribute('hx-post')
+              click_htmx(page,form.locator('button[value=have]'),path)
+              expect(form.locator('button.have.on')).to_be_visible()
+              page.reload(wait_until='domcontentloaded')
+              expect(form.locator('button.have.on')).to_be_visible()
+              page.set_viewport_size({'width':390,'height':844})
+              page.goto(root+f'/title/{series}',wait_until='domcontentloaded')
+              page.wait_for_function('Boolean(window.htmx)')
+              assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+              season=None
+              for detail in page.locator('details.season').all():
+                  if detail.locator('form[hx-post^="/library/episode/"]').count() > 1:
+                      season=detail
+                      break
+              assert season is not None, 'NOVA needs one season with at least two episodes'
+              group=season.locator('form[hx-post$="/episodes"]')
+              group_path=group.get_attribute('hx-post')
+              season=page.locator('details.season').filter(has=page.locator(f'form[hx-post="{group_path}"]'))
+              season.locator('summary').click()
+              episodes=season.locator('form[hx-post^="/library/episode/"]')
+              total=episodes.count()
+              click_htmx(page,group.locator('button[value=planned]'),group_path)
+              expect(episodes.locator('button.planned.on')).to_have_count(total)
+              path=episodes.first.get_attribute('hx-post')
+              chosen=page.locator(f'form[hx-post="{path}"]')
+              click_htmx(page,chosen.locator('button[value=have]'),path)
+              expect(chosen.locator('button.have.on')).to_be_visible()
+              expect(episodes.locator('button.planned.on')).to_have_count(total-1)
+              page.reload(wait_until='domcontentloaded')
+              if not season.get_attribute('open'):
+                  if not season.locator('table.episodes').is_visible():
+                      season.locator('summary').click()
+              expect(chosen.locator('button.have.on')).to_be_visible()
+              expect(episodes.locator('button.planned.on')).to_have_count(total-1)
+              page.goto(root+'/to-download?library=planned',wait_until='domcontentloaded')
+              expect(page.locator(f'main a[href="/title/{series}"]').first).to_be_visible()
+              print('Live browser acceptance: htmx include/exclude, bilingual lookup, persisted season, mobile episode, planned filter passed')
+          PY
