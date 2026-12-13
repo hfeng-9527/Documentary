@@ -2,28 +2,27 @@
 {% from "_macros.html" import poster, theme_tags %}
 {% block title %}审核 · 纪录片跟踪{% endblock %}
 {% block content %}
-<h1>审核 <small class="muted">待审核 {{ total }} 条</small></h1>
+<h1>审核 <small class="muted">待审核 {{ total }} 条{% if review_page.pages > 1 %}（第 {{ review_page.page }} / {{ review_page.pages }} 页）{% endif %}</small></h1>
 {% if not groups %}
 <p class="card muted">没有待审核的条目。</p>
 {% endif %}
-{% for brand, items in groups %}
-{% set n_inc = items|selectattr("screen_suggestion", "equalto", "include")|list|length %}
-{% set n_exc = items|selectattr("screen_suggestion", "equalto", "exclude")|list|length %}
+{% for g in groups %}
+{% set brand = g.brand %}
 <section class="card group">
   <h2>{{ brand.code ~ " " ~ brand.name if brand else "其他" }}
-    <small class="muted">{{ items|length }} 条：建议收录 {{ n_inc }}、建议排除 {{ n_exc }}、需人工 {{ items|length - n_inc - n_exc }}</small>
+    <small class="muted">{{ g.total }} 条{% if g.total > g.items|length %}（本页 {{ g.items|length }} 条）{% endif %}：建议收录 {{ g.n_include }}、建议排除 {{ g.n_exclude }}、需人工 {{ g.n_manual }}</small>
   </h2>
   <div class="groupbtns">
-    <form method="post" action="/review-group" onsubmit="return confirm('把这一组 {{ items|length }} 条全部收录？')">
+    <form method="post" action="/review-group" onsubmit="return confirm('把这一组全部 {{ g.total }} 条收录？')">
       <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
       <button name="mode" value="all">全部收录</button>
     </form>
-    <form method="post" action="/review-group" onsubmit="return confirm('建议收录的收录、建议排除的排除，需人工的留下。继续？')">
+    <form method="post" action="/review-group" onsubmit="return confirm('建议收录的收录、建议排除的排除，需人工的留下（作用于这一组全部 {{ g.total }} 条）。继续？')">
       <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
       <button name="mode" value="suggested">按建议处理</button>
     </form>
   </div>
-  {% for t in items %}
+  {% for t in g.items %}
   <article class="item" id="t{{ t.id }}">
     {{ poster(t) }}
     <div class="body">
@@ -55,4 +54,11 @@
   {% endfor %}
 </section>
 {% endfor %}
+{% if review_page.pages > 1 %}
+<nav class="pager">
+  {% if review_page.page > 1 %}<a href="/review?page={{ review_page.page - 1 }}">上一页</a>{% endif %}
+  <span class="muted">第 {{ review_page.page }} / {{ review_page.pages }} 页</span>
+  {% if review_page.page < review_page.pages %}<a href="/review?page={{ review_page.page + 1 }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

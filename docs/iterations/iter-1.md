@@ -1,9 +1,9 @@
 # 迭代 1：TMDB 小范围最小闭环（v0.1）
 
-> 状态：**开发完成，等你验收**（2026-10-29）。计划第 7 节全部事项已确认；TMDB key 已填进你电脑上的 `.env`。
-> 自测：自动化测试 88 项全部通过（用存好的 TMDB 样例）；网页各页面在浏览器里走过一遍（电脑和手机宽度）。**真实 TMDB 数据还没跑过**（云端没有 key），第一次真实采集在你电脑上（验收清单第 3 步）。
+> 状态：**云端真实数据与网页验收已通过，v0.1 代码加固与 Docker 配置已完成，准备合并发版 `v0.1` 与真机上线验收**（2026-12-12）。
+> 自测：离线自动化测试全部通过（含 XSS 转义、`/review` 分页与 `busy_timeout` 回归测试）；2026-12-08 云端真实 TMDB 试点采集（首次导入 606 部作品、793 季、555 集，立即重跑新增 0 条）与 Chromium 网页端到端验证通过（详见 `docs/v0.1-status-and-private-trial.md`）。
 > 依据：`plan.md` 第 5 节、`data-model.md`、`source-mapping.md` 第 2 节、`scenarios.md`（S0、S1、S2、S4）、`architecture.md` 第 3–7 节、`scope.md` 第 2、2.1、6 节。
-> 分支：`iter-1-tmdb`。验收通过后开合并请求合并到 `main`，合并后由你在电脑上打标签 `v0.1`（`process.md` 第 3.3 节）。
+> 分支：`iter-1-tmdb`（PR #4）。合并到 `main` 并打标签 `v0.1` 后，通过 Docker 部署到私有网络主机进行真机体验验收。
 
 ---
 
@@ -147,4 +147,5 @@
 
 ## 8. 验收结果
 
-（验收后填写）
+- **2026-12-08 云端真实 TMDB 与网页验收通过**：首次导入 606 部作品、793 季、555 集，立即重跑新增 0 条，审核/搜索/片源标记/待下载链路通过（详情见 `docs/v0.1-status-and-private-trial.md`）。
+- **2026-12-12 v0.1 代码加固与容器化**：修复 `review_one` htmx 返回 XSS 转义、`/review` 预加载 `seasons` 并分页、SQLite 连接增加 `PRAGMA busy_timeout=5000`，补充 `Dockerfile` / `.dockerignore` / `docker-compose.yml` 与回归单测；待合入 `main` 打 `v0.1` 后完成私有网络 Docker 部署与 iPhone Safari 真机体验验收。

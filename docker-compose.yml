@@ -1,0 +1,31 @@
+# Docker Compose 参考配置（本机或私有网络主机均可使用）
+# 安全提醒：切勿将私人 Tailscale IP 或密钥提交到 Git 仓库；
+# 在主机 .env 中通过 BIND_ADDR 指定监听地址（例如 Tailscale 网卡 IP），默认仅监听本机回环 127.0.0.1。
+services:
+  documentary:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: documentary:v0.1
+    container_name: documentary
+    restart: always
+    cpus: 0.5
+    mem_limit: 512m
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${WEB_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /data
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 8000
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ${HOST_DATA_DIR:-./data}:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

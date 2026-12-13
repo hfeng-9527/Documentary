@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from documentary.core.models import Brand, Rating, StatusEvent, Theme, Title, TitleTheme
+from documentary.pipeline.prescreen import EXCLUDE, INCLUDE
 from documentary.pipeline.states import (
     HAVE,
     INCLUDED,
@@ -175,12 +176,91 @@ def search(s: Session, q: str, limit: int = 100) -> list[Title]:
     return sorted(rows, key=lambda t: (order.get(t.tracking_status, 3), -(t.year or 0)))
 
 
+@dataclass
+class ReviewGroup:
+    brand: Brand | None
+    items: list[Title]
+    total: int
+    n_include: int
+    n_exclude: int
+
+    @property
+    def n_manual(self) -> int:
+        return self.total - self.n_include - self.n_exclude
+
+
+@dataclass
+class ReviewPage:
+    groups: list[ReviewGroup]
+    total: int
+    page: int
+    pages: int
+    page_size: int = PAGE_SIZE
+
+
+def review_page(s: Session, page: int = 1, page_size: int = PAGE_SIZE) -> ReviewPage:
+    """待审核条目分页，按品牌分组并保留每个品牌整组的真实计数。"""
+    stat_rows = s.execute(
+        select(
+            Title.brand_id,
+            func.count(Title.id),
+            func.sum(case((Title.screen_suggestion == INCLUDE, 1), else_=0)),
+            func.sum(case((Title.screen_suggestion == EXCLUDE, 1), else_=0)),
+        )
+        .where(Title.tracking_status == PENDING)
+        .group_by(Title.brand_id)
+    ).all()
+    stats_by_brand = {
+        bid: (int(cnt), int(n_inc or 0), int(n_exc or 0)) for bid, cnt, n_inc, n_exc in stat_rows
+    }
+    total = sum(cnt for cnt, _, _ in stats_by_brand.values())
+    page_size = max(1, page_size)
+    pages = max(1, -(-total // page_size))
+    page = min(max(1, page), pages)
+    if total == 0:
+        return ReviewPage([], 0, 1, 1, page_size)
+
+    titles = s.scalars(
+        select(Title)
+        .outerjoin(Brand, Title.brand_id == Brand.id)
+        .options(
+            selectinload(Title.brand),
+            selectinload(Title.seasons),
+            selectinload(Title.themes).selectinload(TitleTheme.theme),
+        )
+        .where(Title.tracking_status == PENDING)
+        .order_by(Brand.code.is_(None), Brand.code, Title.year.desc(), Title.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    grouped: dict[int | None, tuple[Brand | None, list[Title]]] = {}
+    for t in titles:
+        if t.brand_id not in grouped:
+            grouped[t.brand_id] = (t.brand, [])
+        grouped[t.brand_id][1].append(t)
+
+    groups = [
+        ReviewGroup(
+            brand=brand,
+            items=items,
+            total=stats_by_brand[bid][0],
+            n_include=stats_by_brand[bid][1],
+            n_exclude=stats_by_brand[bid][2],
+        )
+        for bid, (brand, items) in grouped.items()
+    ]
+    return ReviewPage(groups=groups, total=total, page=page, pages=pages, page_size=page_size)
+
+
 def review_groups(s: Session) -> list[tuple[Brand | None, list[Title]]]:
-    """待审核条目按品牌分组。"""
+    """待审核条目按品牌分组（全量）。"""
     titles = s.scalars(
         select(Title)
         .options(
-            selectinload(Title.brand), selectinload(Title.themes).selectinload(TitleTheme.theme)
+            selectinload(Title.brand),
+            selectinload(Title.seasons),
+            selectinload(Title.themes).selectinload(TitleTheme.theme),
         )
         .where(Title.tracking_status == PENDING)
         .order_by(Title.year.desc(), Title.id)

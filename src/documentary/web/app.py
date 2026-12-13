@@ -6,6 +6,7 @@
 """
 
 # 不用 from __future__ import annotations：FastAPI 要在运行时解析函数里定义的 DB 类型
+import html
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -124,13 +125,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- 审核 ----------
 
     @app.get("/review", response_class=HTMLResponse)
-    def review(request: Request, s: DB):
-        groups = queries.review_groups(s)
+    def review(request: Request, s: DB, page: int = 1):
+        rp = queries.review_page(s, page=page)
         return render(
             request,
             "review.html",
-            groups=groups,
-            total=sum(len(items) for _brand, items in groups),
+            review_page=rp,
+            groups=rp.groups,
+            total=rp.total,
             themes=queries.all_themes(s),
         )
 
@@ -156,7 +158,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         if is_htmx(request):
             return HTMLResponse(
-                f'<p class="done muted">{title.display_title}：{done}'
+                f'<p class="done muted">{html.escape(title.display_title)}：{done}'
                 f' · <a href="/title/{title.id}">详情</a></p>'
             )
         return back(request, "/review")

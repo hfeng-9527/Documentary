@@ -1,15 +1,17 @@
+import re
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 from tmdb_mock import FakeTmdb
 
 from documentary.core.config import load_catalog
 from documentary.core.db import make_engine, record_run, upgrade
-from documentary.core.models import Episode, ExternalRef, Season, StatusEvent, Title
+from documentary.core.models import Brand, Episode, ExternalRef, Season, StatusEvent, Title
 from documentary.pipeline.discover import discover_tmdb
+from documentary.web import queries
 from documentary.web.app import create_app
 
 HX = {"HX-Request": "true"}
@@ -289,3 +291,103 @@ def test_search_nothing(app):
     client, _ = app
     assert "没找到" in client.get("/search", params={"q": "不存在的片子"}).text
     assert client.get("/search", params={"q": '"quotes"'}).status_code == 200
+
+
+def test_review_one_escapes_html_xss(app):
+    client, engine = app
+    pe2 = _id(engine, 68595)
+    crime = _id(engine, 900202)
+    with Session(engine) as s:
+        s.get(Title, pe2).title_zh = "<img src=x onerror=alert(1)>"
+        s.get(Title, crime).title_zh = '<script>alert("xss")</script>'
+        s.commit()
+
+    r_inc = client.post(f"/review/{pe2}", data={"action": "include"}, headers=HX)
+    assert r_inc.status_code == 200
+    assert "<img " not in r_inc.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in r_inc.text
+
+    r_exc = client.post(f"/review/{crime}", data={"action": "exclude"}, headers=HX)
+    assert r_exc.status_code == 200
+    assert "<script>" not in r_exc.text
+    assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in r_exc.text
+
+
+def test_review_pagination_and_group_counts(app):
+    client, engine = app
+    with Session(engine) as s:
+        st1 = s.scalar(select(Brand).where(Brand.code == "ST-1"))
+        uk2 = s.scalar(select(Brand).where(Brand.code == "UK-2"))
+        # 原本待审核：ST-1 有 5 条、UK-2 有 3 条，合计 8 条
+        # 再补 52 条 ST-1（跨页）+ 3 条 UK-2，合计 63 条（> PAGE_SIZE=50）
+        suggestions = ["include", "exclude", None]
+        for i in range(52):
+            t = Title(
+                kind="series",
+                title_en=f"Netflix Extra {i:02d}",
+                year=2020 + (i % 5),
+                brand_id=st1.id,
+                discovered_via="brand",
+                tracking_status="pending",
+                screen_suggestion=suggestions[i % 3],
+                screen_reasons=[],
+            )
+            t.seasons.append(Season(season_number=1, episode_count=4))
+            s.add(t)
+        for i in range(3):
+            t = Title(
+                kind="series",
+                title_en=f"BBC Extra {i:02d}",
+                year=2021,
+                brand_id=uk2.id,
+                discovered_via="brand",
+                tracking_status="pending",
+                screen_suggestion="include",
+                screen_reasons=[],
+            )
+            t.seasons.append(Season(season_number=1, episode_count=3))
+            s.add(t)
+        s.commit()
+
+    # 校验预加载消除了 seasons 的 N+1 查询（查询次数与 50 条规模无关，保持常数级）
+    sql_count = 0
+
+    def _count_sql(*_args):
+        nonlocal sql_count
+        sql_count += 1
+
+    event.listen(engine, "before_cursor_execute", _count_sql)
+    try:
+        with Session(engine) as s:
+            rp = queries.review_page(s, page=1)
+            for g in rp.groups:
+                for t in g.items:
+                    _ = len(t.seasons)
+    finally:
+        event.remove(engine, "before_cursor_execute", _count_sql)
+    assert sql_count <= 8
+
+    r1 = client.get("/review")
+    assert r1.status_code == 200
+    assert "待审核 63 条（第 1 / 2 页）" in r1.text
+    assert 'href="/review?page=2"' in r1.text
+    # ST-1 整组 57 条，第 1 页全显示 50 条 ST-1；组标题和弹窗都应反映整组 57 条
+    assert "57 条（本页 50 条）" in r1.text
+    assert "把这一组全部 57 条收录？" in r1.text
+    ids1 = re.findall(r'<article class="item" id="t(\d+)">', r1.text)
+    assert len(ids1) == 50
+
+    r2 = client.get("/review", params={"page": 2})
+    assert r2.status_code == 200
+    assert "待审核 63 条（第 2 / 2 页）" in r2.text
+    assert 'href="/review?page=1"' in r2.text
+    # 第 2 页包含剩余 7 条 ST-1 与全部 6 条 UK-2
+    assert "57 条（本页 7 条）" in r2.text
+    assert "6 条：" in r2.text
+    ids2 = re.findall(r'<article class="item" id="t(\d+)">', r2.text)
+    assert len(ids2) == 13
+    assert set(ids1).isdisjoint(ids2)
+
+    # 越界页码安全钳制
+    assert "第 1 / 2 页" in client.get("/review", params={"page": 0}).text
+    assert "第 2 / 2 页" in client.get("/review", params={"page": 99}).text

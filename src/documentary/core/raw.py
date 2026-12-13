@@ -35,6 +35,7 @@ class RawStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(path)
         self._con.execute("PRAGMA journal_mode=WAL")
+        self._con.execute("PRAGMA busy_timeout=5000")
         self._con.executescript(_SCHEMA)
 
     def close(self) -> None:

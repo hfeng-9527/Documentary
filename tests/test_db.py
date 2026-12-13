@@ -75,3 +75,15 @@ def test_record_run(settings):
     assert [(r.task, r.status) for r in runs] == [("boom", "failed"), ("check-config", "success")]
     assert runs[1].stats == {"n": 3} and runs[1].params == {"x": 1}
     assert runs[1].finished_at is not None
+
+
+def test_sqlite_busy_timeout_pragma(settings):
+    upgrade(settings)
+    engine = make_engine(settings)
+    try:
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar() == 5000
+            assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+            assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+    finally:
+        engine.dispose()
