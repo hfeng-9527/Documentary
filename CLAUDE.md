@@ -23,7 +23,7 @@
 - 阶段 0（范围定义）：完成
 - 阶段 1（需求与技术方案）：**完成**，全部文档已确认（会话 A）
 - 阶段 2（数据设计）：**完成**（在会话 A 里做完）。交付 `data-model.md`、`source-mapping.md`、`config/*.yaml`（试点编号已核对）；新增重点栏目清单（`scope.md` 第 2.1 节）；收录总原则：知识类、科普类都收，偏娱乐性的不收；各来源之间只按编号自动对上
-- 阶段 3：**迭代 0 工程骨架验收通过**（2026-10-29，`docs/iterations/iter-0.md`），合并到 `main` 后打 `v0.0`。**下一步：新会话 D，迭代 1 TMDB 小范围最小闭环**（开场白见 `sessions.md` 第 5 节；`plan.md` 第 9 节）。迭代顺序：0 骨架 → 1 TMDB 小范围闭环 → **2 数据获取扩大到全部预定范围**（2a TMDB+IMDb / 2b YouTube / 2c 豆瓣+中文平台）→ 3 定期更新+报告 → 4 Jellyfin → 5 树莓派 → 6 批量审核+大模型 v1.0
+- 阶段 3：**迭代 0 工程骨架验收通过**（2026-10-29，`docs/iterations/iter-0.md`），已合并到 `main`，标签 `v0.0` 已打（版本标签由用户在自己电脑上打，云端推标签会被拒，见 `process.md` 第 3.3 节）。**迭代 1（`iter-1-tmdb`，PR #4）**：已完成云端真实 TMDB 数据与网页端到端验证（`docs/v0.1-status-and-private-trial.md`），并完成 v0.1 代码加固（`review_one` XSS 转义、`/review` 分页与 `seasons` 预加载、SQLite `busy_timeout=5000`）与 Docker 容器化准备，进入合并发版 `v0.1` 与云主机私有网络部署上线阶段。后续按轻量化闭环路线推进（核心源收口 + YouTube + 界面升级 → Jellyfin 只读同步 → 定时与运维闭环）。
 
 ## 关键约束（细节见各文档）
 
