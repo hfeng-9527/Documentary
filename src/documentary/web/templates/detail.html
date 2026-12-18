@@ -1,26 +1,58 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, theme_tags, tracking_badge %}
+{% from "_macros.html" import poster, source_badge, theme_tags, tracking_badge %}
 {% block title %}{{ t.display_title }} · 纪录片跟踪{% endblock %}
 {% block content %}
 <section class="card detail">
   {{ poster(t, "poster large") }}
   <div class="body">
-    <h1>{{ t.display_title }} {{ tracking_badge(t.tracking_status) }}</h1>
-    {% if t.title_en and t.title_en != t.display_title %}<p class="muted">{{ t.title_en }}</p>{% endif %}
-    {% if t.title_original and t.title_original not in (t.title_en, t.title_zh) %}<p class="muted">原名：{{ t.title_original }}</p>{% endif %}
-    <p class="meta">{{ t.year or "—" }} · {{ KINDS.get(t.kind) }} · 原始语种 {{ t.original_language or "—" }}
-      {% if t.brand %}· {{ t.brand.code }} {{ t.brand.name }}{% endif %}
-      {% if t.series_watch %}· 重点栏目 {{ t.series_watch.name }}{% endif %}
-      {% if t.release_date %}· 首播 {{ t.release_date }}{% endif %}
-      {% if t.upcoming_date %}· 下一集 {{ t.upcoming_date }}{% endif %}</p>
-    {% if t.producers %}<p class="meta">出品：{{ t.producers|join("、") }}</p>{% endif %}
-    <p>{{ theme_tags(t) }}</p>
-    <p class="overview">{{ t.overview_zh or t.overview_en or "（没有简介）" }}</p>
-    {% if t.overview_zh and t.overview_en %}<details><summary>英文简介</summary><p>{{ t.overview_en }}</p></details>{% endif %}
-    <p class="meta">
-      {% for r in ratings %}<span class="rating">{{ r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes }} 人，截至 {{ r.confirmed_at|localtime("%Y-%m-%d") }}）</small></span> {% endfor %}
-      {% for name, url in refs.items() %}<a href="{{ url }}" target="_blank" rel="noopener">{{ name }} ↗</a> {% endfor %}
-    </p>
+    <div class="detail-head">
+      <h1>{{ t.display_title }} {{ tracking_badge(t.tracking_status) }}</h1>
+      {% if t.title_en and t.title_en != t.display_title %}<p class="en-sub-block">{{ t.title_en }}</p>{% endif %}
+      {% if t.title_original and t.title_original not in (t.title_en, t.title_zh) %}<p class="muted">原名：{{ t.title_original }}</p>{% endif %}
+    </div>
+    <div class="meta">
+      <span class="yr">{{ t.year or "—" }}</span>
+      {{ source_badge(t) }}
+      · {{ KINDS.get(t.kind, t.kind) }}
+      · 语种 {{ t.original_language or "—" }}
+      {% if t.kind == "video" and t.youtube_video %}
+        {% if t.youtube_video.duration_sec %}· 时长 {{ t.youtube_video.duration_sec|duration_zh }}{% endif %}
+        {% if t.release_date %}· 发布 {{ t.release_date }}{% endif %}
+      {% else %}
+        {% if t.release_date %}· 首播 {{ t.release_date }}{% endif %}
+        {% if t.upcoming_date %}· 下一集 {{ t.upcoming_date }}{% endif %}
+      {% endif %}
+    </div>
+    {% if t.producers and t.kind != "video" %}<p class="meta">出品：{{ t.producers|join("、") }}</p>{% endif %}
+    <div class="detail-tags">{{ theme_tags(t) }}</div>
+
+    <div class="detail-overview">
+      {% if t.overview_zh %}
+        <p class="overview-text">{{ t.overview_zh }}</p>
+      {% endif %}
+      {% if t.overview_en %}
+        {% if t.overview_zh %}
+          <details class="overview-en-fold"><summary>英文简介</summary><p class="overview-text muted">{{ t.overview_en }}</p></details>
+        {% else %}
+          <p class="overview-text">{{ t.overview_en }}</p>
+        {% endif %}
+      {% elif not t.overview_zh %}
+        <p class="muted">（暂无简介）</p>
+      {% endif %}
+    </div>
+
+    <div class="meta detail-links">
+      {% for r in ratings %}
+        <span class="rating">{{ r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes }} 人，截至 {{ r.confirmed_at|localtime("%Y-%m-%d") }}）</small></span>
+      {% endfor %}
+      {% if t.kind == "video" and t.youtube_video %}
+        {% if t.youtube_video.view_count is not none %}<span class="rating">{{ t.youtube_video.view_count|views_zh }}</span>{% endif %}
+        {% if t.youtube_video.like_count is not none %}<span class="muted">赞 {{ "{:,}".format(t.youtube_video.like_count) }}</span>{% endif %}
+      {% endif %}
+      {% for name, url in refs.items() %}
+        <a class="ext-pill" href="{{ url }}" target="_blank" rel="noopener">{{ name }} ↗</a>
+      {% endfor %}
+    </div>
   </div>
 </section>
 
@@ -31,7 +63,7 @@
 {% endif %}
 
 <section class="card">
-  <h2>跟踪状态</h2>
+  <h2>跟踪状态与主题维护</h2>
   <p>{{ tracking_badge(t.tracking_status) }} {{ t.tracking_reason or "" }}</p>
   {% if t.screen_reasons %}
   <p class="sugg s-{{ t.screen_suggestion or 'none' }}"><b>初筛：{{ SUGGESTION_ZH[t.screen_suggestion] }}</b>
@@ -42,7 +74,7 @@
     <input name="reason" placeholder="理由（可不填）"> <button>保存</button>
   </form>
   <details>
-    <summary>改主题</summary>
+    <summary>修改作品主题标签</summary>
     <form method="post" action="/title/{{ t.id }}/themes">
       {% set mine = t.themes|map(attribute="theme.key")|list %}
       <div class="themegrid">

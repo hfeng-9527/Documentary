@@ -1,12 +1,11 @@
-"""发现新内容：`doc discover --source tmdb`（scenarios.md S0；迭代 1 只有 TMDB、只跑试点）。
+"""发现新内容：`doc discover`（v0.2：支持 TMDB 品牌/重点栏目 + YouTube 频道 + 单集主题自动标定）。
 
-流程：同步清单 → 逐个重点栏目、品牌抓取 → 初筛 → 写库 → 更新各自的检查时间。
-- 重点栏目：每次都重取详情，补上新季、新集，直接“已收录”。
-- 品牌：第一次从品牌起始年份全部查一遍，以后只查上次成功之后首播的新系列；
-  已经在库里的（包括已排除的）不再重复建、不再进审核。
-- 某个品牌失败不影响其他品牌，它的检查时间不前进，下次从它自己的上次成功时间接着查；
-  key 错、代理不通这类问题（fatal）直接停止，剩下的不再试。
-- dry-run：照常抓取和初筛，最后整体回滚，不写数据库，也不存原始数据。
+流程：同步清单 → 逐个重点栏目 / 品牌 / YouTube 频道抓取 → 初筛 → 写库 → 更新各自检查时间。
+- 重点栏目：每次重取详情，补上新季、新集并自动给单集打内容主题（不覆盖人工确认），直接“已收录”。
+- 品牌：首次从品牌起始年份全量发现，以后按上次成功时间往前多查 30 天增量发现；已入库跳过。
+- YouTube 频道：利用 uploads playlist 倒序拉取（极省配额），过滤直播与低于 10 分钟的视频；
+  精选频道（auto_include=true）未命中排除规则直接“已收录”，命中疑似排除规则进“待审核”。
+- dry-run：照常抓取和初筛，最后整体回滚，不写数据库也不写 raw.db。
 """
 
 from __future__ import annotations
@@ -18,13 +17,15 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx
 from sqlalchemy import Engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from documentary.core.config import Catalog, Settings
 from documentary.core.http import NotFound, SourceError
 from documentary.core.models import (
     Brand,
+    Channel,
     Episode,
+    EpisodeTheme,
     ExternalRef,
     Rating,
     Season,
@@ -33,11 +34,18 @@ from documentary.core.models import (
     Theme,
     Title,
     TitleTheme,
+    YoutubeVideo,
     utcnow,
 )
 from documentary.core.raw import RawStore
 from documentary.pipeline.catalog import sync_catalog
-from documentary.pipeline.prescreen import Screening, screen
+from documentary.pipeline.prescreen import (
+    EXCLUDE,
+    Screening,
+    classify_episode,
+    screen,
+    screen_video,
+)
 from documentary.pipeline.states import (
     INCLUDED,
     MISSING,
@@ -46,32 +54,33 @@ from documentary.pipeline.states import (
     set_tracking,
 )
 from documentary.sources.tmdb import Tmdb, TmdbSeries
+from documentary.sources.youtube import Youtube, YoutubeVideoItem, has_cjk
 
 log = logging.getLogger(__name__)
 
-# 迭代 1 只跑试点（pilot: true）；迭代 2a 起改为全部 enabled 的品牌和栏目
-PILOT_ONLY = True
-# 增量查询往前多查一段，防止 TMDB 晚录入的条目漏掉（重复的会按编号跳过）
+# 增量查询往前多查一段，防止晚录入或边界条目漏掉（重复的会按编号跳过）
 OVERLAP = timedelta(days=30)
 
 
 @dataclass
 class NewItem:
-    tmdb_id: int
+    tmdb_id: int | None
     title: str
     year: int | None
     status: str
     suggestion: str | None
     reasons: list[str]
+    external_id: str = ""
 
 
 @dataclass
 class TargetResult:
-    key: str  # brand:UK-2 / series:nova
+    key: str  # brand:UK-2 / series:nova / channel:veritasium
     label: str
     since: date | None = None
     found: int = 0
     known: int = 0
+    filtered: int = 0
     new: list[NewItem] = field(default_factory=list)
     updated: int = 0
     seasons_added: int = 0
@@ -102,6 +111,8 @@ class DiscoverResult:
             "targets": {
                 t.key: {
                     "found": t.found,
+                    "known": t.known,
+                    "filtered": t.filtered,
                     "new": len(t.new),
                     "updated": t.updated,
                     "seasons_added": t.seasons_added,
@@ -142,9 +153,9 @@ def discover_tmdb(
             sync_catalog(s, catalog)
             if not dry_run:
                 s.commit()  # 清单先提交，后面某个品牌失败回滚时不会连带撤掉
-            targets = _pick_targets(s, catalog, brand, series)
+            targets = _pick_tmdb_targets(s, brand, series)
             tmdb = Tmdb(settings, raw, transport=transport, sleep=sleep)
-            job = _Job(s, tmdb, catalog, run_id, today, dry_run, progress)
+            job = _TmdbJob(s, tmdb, catalog, run_id, today, dry_run, progress)
             for target in targets:
                 tr = TargetResult(*_target_key(target))
                 result.targets.append(tr)
@@ -181,7 +192,127 @@ def discover_tmdb(
     return result
 
 
-def _pick_targets(s: Session, catalog: Catalog, brand: str | None, series: str | None) -> list:
+def discover_youtube(
+    engine: Engine,
+    settings: Settings,
+    catalog: Catalog,
+    *,
+    channel: str | None = None,
+    dry_run: bool = False,
+    run_id: int | None = None,
+    progress: Callable[[str], None] = lambda _msg: None,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] | None = None,
+    today: date | None = None,
+) -> DiscoverResult:
+    today = today or datetime.now(UTC).date()
+    result = DiscoverResult(dry_run=dry_run)
+    raw = None if dry_run else RawStore(settings.raw_db_path)
+    yt = None
+    with Session(engine) as s:
+        try:
+            sync_catalog(s, catalog)
+            if not dry_run:
+                s.commit()
+            targets = _pick_youtube_targets(s, channel)
+            yt = Youtube(settings, raw, transport=transport, sleep=sleep)
+            job = _YoutubeJob(s, yt, catalog, run_id, today, dry_run, progress)
+            for ch in targets:
+                tr = TargetResult(f"channel:{ch.key}", f"YT {ch.name}")
+                result.targets.append(tr)
+                if result.fatal:
+                    tr.skipped = True
+                    continue
+                progress(f"[{tr.label}] 开始")
+                try:
+                    job.run_channel(ch, tr)
+                except SourceError as e:
+                    tr.error = str(e)
+                    job.checkpoint_failed(tr.key, tr.error)
+                    if e.fatal:
+                        result.fatal = tr.error
+                    progress(f"[{tr.label}] 失败：{tr.error}")
+                    continue
+                job.checkpoint_ok(tr.key)
+                progress(
+                    f"[{tr.label}] 完成：发现 {tr.found}，已知 {tr.known}，"
+                    f"过滤 {tr.filtered}，新增 {len(tr.new)}"
+                )
+        finally:
+            if yt:
+                result.requests = yt.requests
+                yt.close()
+            if raw:
+                raw.close()
+            if dry_run:
+                s.rollback()
+    return result
+
+
+def reclassify_episodes(
+    engine: Engine,
+    catalog: Catalog,
+    *,
+    series_key: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """批量重跑长青栏目单集内容主题自动标定（绝不覆盖人工确认过的单集）。"""
+    stats = {
+        "series": 0,
+        "episodes_scanned": 0,
+        "episodes_classified": 0,
+        "episodes_unclassified": 0,
+        "skipped_confirmed": 0,
+    }
+    with Session(engine) as s:
+        sync_catalog(s, catalog)
+        theme_ids = {t.key: t.id for t in s.scalars(select(Theme))}
+        q = (
+            select(Title)
+            .join(SeriesWatch, Title.series_watch_id == SeriesWatch.id)
+            .options(
+                selectinload(Title.series_watch),
+                selectinload(Title.seasons)
+                .selectinload(Season.episodes)
+                .selectinload(Episode.themes),
+            )
+            .where(SeriesWatch.per_episode.is_(True))
+        )
+        if series_key:
+            q = q.where(SeriesWatch.key == series_key.lower())
+        titles = list(s.scalars(q))
+        if series_key and not titles:
+            raise TargetNotFound(f"数据库里找不到简称为 {series_key} 的长青栏目")
+        stats["series"] = len(titles)
+        for title in titles:
+            for se in title.seasons:
+                for ep in se.episodes:
+                    stats["episodes_scanned"] += 1
+                    if any(et.confirmed for et in ep.themes):
+                        stats["skipped_confirmed"] += 1
+                        continue
+                    matched = classify_episode(ep.name_en, ep.name_zh, ep.overview, catalog.rules)
+                    if matched:
+                        stats["episodes_classified"] += 1
+                    else:
+                        stats["episodes_unclassified"] += 1
+                    if not dry_run:
+                        ep.themes.clear()
+                        s.flush()
+                        for key, origin in matched.items():
+                            tid = theme_ids.get(key)
+                            if tid:
+                                ep.themes.append(
+                                    EpisodeTheme(theme_id=tid, origin=origin, confirmed=False)
+                                )
+        if dry_run:
+            s.rollback()
+        else:
+            s.commit()
+    return stats
+
+
+def _pick_tmdb_targets(s: Session, brand: str | None, series: str | None) -> list:
     if brand:
         row = s.scalar(select(Brand).where(Brand.code == brand.upper()))
         if not row or not (row.tmdb_networks or row.tmdb_companies):
@@ -193,14 +324,30 @@ def _pick_targets(s: Session, catalog: Catalog, brand: str | None, series: str |
             raise TargetNotFound(f"series.yaml 里没有简称为 {series} 且填了 tmdb_tv_id 的栏目")
         return [row]
     sw = s.scalars(
-        select(SeriesWatch).where(SeriesWatch.enabled, SeriesWatch.tmdb_tv_id.is_not(None))
+        select(SeriesWatch)
+        .where(SeriesWatch.enabled, SeriesWatch.tmdb_tv_id.is_not(None))
+        .order_by(SeriesWatch.id)
     ).all()
-    br = s.scalars(select(Brand).where(Brand.enabled)).all()
+    br = s.scalars(select(Brand).where(Brand.enabled).order_by(Brand.id)).all()
     br = [b for b in br if b.tmdb_networks or b.tmdb_companies]
-    if PILOT_ONLY:  # pilot 标记只在配置里，不进数据库
-        sw = [w for w in sw if w.key in {x.key for x in catalog.series if x.pilot}]
-        br = [b for b in br if b.code in {x.code for x in catalog.brands if x.pilot}]
     return [*sw, *br]
+
+
+def _pick_youtube_targets(s: Session, channel: str | None) -> list[Channel]:
+    if channel:
+        row = s.scalar(select(Channel).where(Channel.key == channel.lower()))
+        if not row or not row.youtube_channel_id:
+            raise TargetNotFound(
+                f"channels.yaml 里没有简称为 {channel} 且填了 youtube_channel_id 的频道"
+            )
+        return [row]
+    return list(
+        s.scalars(
+            select(Channel)
+            .where(Channel.enabled, Channel.youtube_channel_id.is_not(None))
+            .order_by(Channel.id)
+        )
+    )
 
 
 def _target_key(t) -> tuple[str, str]:
@@ -209,11 +356,14 @@ def _target_key(t) -> tuple[str, str]:
     return f"brand:{t.code}", f"{t.code} {t.name}"
 
 
-class _Job:
-    def __init__(self, s, tmdb, catalog, run_id, today, dry_run, progress):
-        self.s: Session = s
-        self.tmdb: Tmdb = tmdb
-        self.catalog: Catalog = catalog
+class _BaseJob:
+    source_name: str = ""
+
+    def __init__(
+        self, s: Session, catalog: Catalog, run_id: int | None, today: date, dry_run: bool, progress
+    ):
+        self.s = s
+        self.catalog = catalog
         self.rules = catalog.rules
         self.names = catalog.theme_names()
         self.run_id = run_id
@@ -228,16 +378,14 @@ class _Job:
         else:
             self.s.commit()
 
-    # ---------- 检查时间 ----------
-
     def _checkpoint(self, key: str) -> SourceCheckpoint:
         cp = self.s.scalar(
             select(SourceCheckpoint).where(
-                SourceCheckpoint.source == "tmdb", SourceCheckpoint.scope_key == key
+                SourceCheckpoint.source == self.source_name, SourceCheckpoint.scope_key == key
             )
         )
         if cp is None:
-            cp = SourceCheckpoint(source="tmdb", scope_key=key, consecutive_failures=0)
+            cp = SourceCheckpoint(source=self.source_name, scope_key=key, consecutive_failures=0)
             self.s.add(cp)
         return cp
 
@@ -250,14 +398,47 @@ class _Job:
     def checkpoint_failed(self, key: str, error: str) -> None:
         if self.dry_run:
             return
-        self.s.rollback()  # 丢掉这个品牌没提交的半截改动
+        self.s.rollback()
         cp = self._checkpoint(key)
         cp.last_attempt_at = utcnow()
         cp.consecutive_failures = (cp.consecutive_failures or 0) + 1
         cp.last_error = error
         self.s.commit()
 
-    # ---------- 重点栏目 ----------
+    def _ref(self, entity_type: str, entity_id: int, external_id: str, source: str) -> None:
+        exists = self.s.scalar(
+            select(ExternalRef).where(
+                ExternalRef.source == source, ExternalRef.external_id == external_id
+            )
+        )
+        if exists:
+            return
+        self.s.add(
+            ExternalRef(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                source=source,
+                external_id=external_id,
+                match_method="source",
+            )
+        )
+
+    def _apply_themes(self, title: Title, sc: Screening) -> None:
+        have = {tt.theme_id for tt in title.themes}
+        for key, origin in sc.themes.items():
+            tid = self.theme_ids.get(key)
+            if tid and tid not in have:
+                title.themes.append(
+                    TitleTheme(theme_id=tid, origin=origin, confirmed=origin == "preset")
+                )
+
+
+class _TmdbJob(_BaseJob):
+    source_name = "tmdb"
+
+    def __init__(self, s, tmdb: Tmdb, catalog, run_id, today, dry_run, progress):
+        super().__init__(s, catalog, run_id, today, dry_run, progress)
+        self.tmdb = tmdb
 
     def run_series(self, sw: SeriesWatch, tr: TargetResult) -> None:
         tv = self.tmdb.series(sw.tmdb_tv_id)
@@ -282,8 +463,6 @@ class _Job:
         self.s.flush()
         self._sync_seasons(title, tv, per_episode=sw.per_episode, since_year=sw.since_year, tr=tr)
         self.commit()
-
-    # ---------- 品牌 ----------
 
     def run_brand(self, b: Brand, tr: TargetResult) -> None:
         cp = self._checkpoint(tr.key)
@@ -324,8 +503,6 @@ class _Job:
             self.commit()
             if n % 50 == 0:
                 self.progress(f"[{tr.label}] 已处理 {n}/{len(ids)}")
-
-    # ---------- 作品 ----------
 
     def _find_title(self, tv_id: int) -> Title | None:
         ref = self.s.scalar(
@@ -375,49 +552,21 @@ class _Job:
         title.screen_suggestion = sc.suggestion
         title.screen_reasons = sc.reasons
 
-    def _ref(self, entity_type: str, entity_id: int, external_id: str, source: str) -> None:
-        exists = self.s.scalar(
-            select(ExternalRef).where(
-                ExternalRef.source == source, ExternalRef.external_id == external_id
-            )
-        )
-        if exists:
-            return  # 同一个编号只对应一个实体（data-model.md 第 2.3 节）
-        self.s.add(
-            ExternalRef(
-                entity_type=entity_type,
-                entity_id=entity_id,
-                source=source,
-                external_id=external_id,
-                match_method="source",
-            )
-        )
-
     def _rating(self, title: Title, tv: TmdbSeries) -> None:
         if not tv.vote_count:
             return
         record_rating(self.s, "title", title.id, "tmdb", tv.vote_average, tv.vote_count)
 
-    def _apply_themes(self, title: Title, sc: Screening) -> None:
-        have = {tt.theme_id for tt in title.themes}
-        for key, origin in sc.themes.items():
-            tid = self.theme_ids.get(key)
-            if tid and tid not in have:
-                title.themes.append(
-                    TitleTheme(theme_id=tid, origin=origin, confirmed=origin == "preset")
-                )
-
     def _new_item(self, title: Title, tv: TmdbSeries, sc: Screening) -> NewItem:
         return NewItem(
             tmdb_id=tv.tmdb_id,
+            external_id=f"TMDB {tv.tmdb_id}",
             title=title.display_title,
             year=title.year,
             status=title.tracking_status,
             suggestion=sc.suggestion,
             reasons=sc.reasons,
         )
-
-    # ---------- 季、集 ----------
 
     def _sync_seasons(
         self,
@@ -431,7 +580,7 @@ class _Job:
         existing = {se.season_number: se for se in title.seasons}
         latest = max((x.number for x in tv.seasons if x.number > 0), default=0)
         for ts in tv.seasons:
-            if ts.number == 0:  # 第 0 季是特辑，默认不收（source-mapping.md 第 2.2 节）
+            if ts.number == 0:  # 第 0 季是特辑，默认不收
                 continue
             if since_year and ts.air_date and ts.air_date.year < since_year:
                 continue
@@ -449,7 +598,6 @@ class _Job:
             self.s.flush()
             if ts.tmdb_id:
                 self._ref("season", se.id, f"season/{ts.tmdb_id}", "tmdb")
-            # 长青栏目取集：新季、集数变了、或最新一季（可能还在播）才重新取，省请求
             if per_episode and (is_new or changed or ts.number == latest):
                 self._sync_episodes(tv.tmdb_id, se, since_year, tr)
 
@@ -470,8 +618,155 @@ class _Job:
             ep.name_en, ep.air_date = te.name, te.air_date
             ep.runtime_min, ep.overview = te.runtime, te.overview
             self.s.flush()
+            self._apply_episode_themes(ep)
             if te.tmdb_id:
                 self._ref("episode", ep.id, f"episode/{te.tmdb_id}", "tmdb")
+
+    def _apply_episode_themes(self, ep: Episode) -> None:
+        if any(et.confirmed for et in ep.themes):
+            return
+        matched = classify_episode(ep.name_en, ep.name_zh, ep.overview, self.rules)
+        have = {et.theme_id for et in ep.themes}
+        for key, origin in matched.items():
+            tid = self.theme_ids.get(key)
+            if tid and tid not in have:
+                ep.themes.append(EpisodeTheme(theme_id=tid, origin=origin, confirmed=False))
+                have.add(tid)
+
+
+class _YoutubeJob(_BaseJob):
+    source_name = "youtube"
+
+    def __init__(self, s, yt: Youtube, catalog, run_id, today, dry_run, progress):
+        super().__init__(s, catalog, run_id, today, dry_run, progress)
+        self.yt = yt
+
+    def run_channel(self, ch: Channel, tr: TargetResult) -> None:
+        cp = self._checkpoint(tr.key)
+        if cp.last_success_at:
+            last = cp.last_success_at
+            last = last if last.tzinfo else last.replace(tzinfo=UTC)
+            since_dt = last - OVERLAP
+        else:
+            since_dt = datetime(2010, 1, 1, tzinfo=UTC)
+        tr.since = since_dt.date()
+
+        uploads_id = ch.uploads_playlist_id
+        if not uploads_id:
+            uploads_id = self.yt.uploads_playlist(ch.youtube_channel_id)
+            ch.uploads_playlist_id = uploads_id
+            self.s.flush()
+
+        video_ids = self.yt.playlist_video_ids(uploads_id, since=since_dt)
+        tr.found = len(video_ids)
+        if not video_ids:
+            self.commit()
+            return
+
+        existing_ids = set(
+            self.s.scalars(
+                select(ExternalRef.external_id).where(
+                    ExternalRef.source == "youtube", ExternalRef.external_id.in_(video_ids)
+                )
+            )
+        )
+        new_ids = [vid for vid in video_ids if vid not in existing_ids]
+        tr.known = len(video_ids) - len(new_ids)
+        if not new_ids:
+            self.commit()
+            return
+
+        self.progress(
+            f"[{tr.label}] 找到 {len(video_ids)} 条（已知 {tr.known}），拉取 {len(new_ids)} 条详情…"
+        )
+        items = self.yt.videos(new_ids)
+        min_sec = ch.min_duration_min * 60
+        now = utcnow()
+        for v in items:
+            if v.live_broadcast_content in ("live", "upcoming"):
+                tr.filtered += 1
+                continue
+            if not v.title or v.title in ("Private video", "Deleted video"):
+                tr.filtered += 1
+                continue
+            if v.duration_sec is None or v.duration_sec < min_sec:
+                tr.filtered += 1
+                continue
+            if v.published_at and v.published_at < since_dt:
+                tr.filtered += 1
+                continue
+
+            sc = screen_video(
+                v,
+                self.rules,
+                self.names,
+                channel_default=ch.default_themes,
+                channel_filters=ch.filters,
+            )
+            title = self._create_video_title(ch, v, sc, now)
+            if ch.auto_include and sc.suggestion != EXCLUDE:
+                status = INCLUDED
+                reason = f"精选 YouTube 频道（{ch.name}），自动收录"
+            else:
+                status = PENDING
+                reason = f"YouTube 频道发现（{ch.name}），待审核"
+            set_tracking(self.s, title, status, reason=reason, actor="system", run_id=self.run_id)
+            self._apply_themes(title, sc)
+            self.s.flush()
+            tr.new.append(
+                NewItem(
+                    tmdb_id=None,
+                    external_id=f"YT {v.video_id}",
+                    title=title.display_title,
+                    year=title.year,
+                    status=title.tracking_status,
+                    suggestion=sc.suggestion,
+                    reasons=sc.reasons,
+                )
+            )
+        self.commit()
+
+    def _create_video_title(
+        self, ch: Channel, v: YoutubeVideoItem, sc: Screening, now: datetime
+    ) -> Title:
+        is_zh = has_cjk(v.title)
+        pub_date = v.published_at.date() if v.published_at else None
+        title = Title(
+            kind="video",
+            title_zh=v.title if is_zh else None,
+            title_en=None if is_zh else v.title,
+            title_original=v.title,
+            original_language=v.default_audio_language or ("zh" if is_zh else "en"),
+            year=pub_date.year if pub_date else None,
+            release_date=pub_date,
+            overview_zh=v.description if is_zh else None,
+            overview_en=None if is_zh else v.description,
+            runtime_min=max(1, round(v.duration_sec / 60)) if v.duration_sec else None,
+            channel=ch,
+            producers=[ch.name],
+            discovered_via="channel",
+            tracking_status="",
+            screen_suggestion=sc.suggestion,
+            screen_reasons=sc.reasons,
+            library_status=MISSING,
+        )
+        self.s.add(title)
+        self.s.flush()
+        self.s.add(
+            YoutubeVideo(
+                title_id=title.id,
+                video_id=v.video_id,
+                published_at=v.published_at,
+                duration_sec=v.duration_sec,
+                view_count=v.view_count,
+                like_count=v.like_count,
+                stats_at=now,
+                youtube_category=v.category_id,
+                thumbnail_url=v.thumbnail_url,
+            )
+        )
+        self._ref("title", title.id, v.video_id, "youtube")
+        return title
 
 
 def record_rating(

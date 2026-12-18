@@ -38,7 +38,7 @@ class FakeTmdb:
     def _name(path: str, params) -> str | None:
         if path == "/discover/tv":
             kind = "networks" if "with_networks" in params else "companies"
-            ids = params.get(f"with_{kind}")
+            ids = (params.get(f"with_{kind}") or "").replace("|", "-")
             return f"discover-{kind}-{ids}-p{params.get('page', '1')}"
         if m := re.fullmatch(r"/tv/(\d+)/season/(\d+)", path):
             return f"season-{m[1]}-{m[2]}"

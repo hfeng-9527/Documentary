@@ -1,86 +1,161 @@
 {% extends "base.html" %}
 {% block content %}
 {% if db.up_to_date %}
-<section class="card">
-  <h2>概览</h2>
+<section class="slate-head">
+  <div class="eyebrow">Documentary · 个人片库与下载决策</div>
+  <h1>片源总览</h1>
   <div class="stats">
-    <a href="/review"><b>{{ counts.get("pending", 0) }}</b>待审核</a>
     <a href="/titles"><b>{{ counts.get("included", 0) }}</b>已收录</a>
+    <a href="/to-download"><b>{{ counts.get("to_download_titles", 0) }}</b>待下载</a>
     <a href="/to-download?library=planned"><b>{{ counts.get("planned_titles", 0) }}</b>有计划中</a>
     <a href="/titles?library=have"><b>{{ counts.get("have_titles", 0) }}</b>全部已入库</a>
+    <a href="/review" class="{% if counts.get('pending', 0) %}stat-warn{% endif %}"><b>{{ counts.get("pending", 0) }}</b>待审核</a>
     <a href="/titles?status=upcoming"><b>{{ counts.get("upcoming", 0) }}</b>待播</a>
-    <a href="/titles?status=excluded"><b>{{ counts.get("excluded", 0) }}</b>已排除</a>
+    <a href="/titles?status=all"><b>{{ counts.get("total_titles", 0) }}</b>全部状态</a>
   </div>
-  {% if last_discover %}
-  {% set st = last_discover.stats %}
-  <p>最近一次发现新内容：{{ last_discover.finished_at|localtime }}，
-    <span class="status {{ last_discover.status }}">{{ STATUS_ZH.get(last_discover.status, last_discover.status) }}</span>，
-    新增 {{ st.get("new", 0) }} 条。</p>
-  {% if st.get("fatal") %}<p class="errors">✗ {{ st.fatal }}</p>{% endif %}
-  {% for key, t in st.get("targets", {}).items() if t.error %}
-    <p class="errors">✗ {{ key }}：{{ t.error }}</p>
-  {% endfor %}
-  {% else %}
-  <p class="muted">还没有采集过数据。运行 <code>uv run doc discover --source tmdb</code>。</p>
-  {% endif %}
+</section>
+
+<section class="card source-grid-wrap">
+  <div class="section-head">
+    <h2>快速按来源浏览</h2>
+    <a class="muted" href="/titles?status=all">查看全部作品 →</a>
+  </div>
+  <div class="source-grid">
+    <div class="source-col">
+      <h3>电视品牌</h3>
+      {% if sources.brands %}
+      <ul class="source-list">
+        {% for item in sources.brands %}{% set b = item.brand %}
+        <li>
+          <a href="/titles?status=all&brand={{ b.code }}">
+            <span class="dot {% if b.code == 'UK-2' %}dot-uk2{% elif b.code == 'UK-1' %}dot-uk1{% elif b.code == 'US-5' %}dot-us5{% else %}dot-other{% endif %}"></span>
+            <span class="src-name">{{ b.name }}</span>
+          </a>
+          <span class="src-counts muted">
+            <a href="/titles?brand={{ b.code }}">收 {{ item.included }}</a>
+            {% if item.pending %} · <a href="/review?source=brand:{{ b.code }}" class="warn-link">审 {{ item.pending }}</a>{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted">尚未同步品牌。</p>{% endif %}
+    </div>
+
+    <div class="source-col">
+      <h3>重点长青栏目（按内容主题浏览）</h3>
+      {% if sources.series %}
+      <ul class="source-list">
+        {% for item in sources.series %}{% set sw = item.series %}
+        <li>
+          {% if item.title %}
+            <a href="/title/{{ item.title.id }}"><span class="dot dot-sw"></span><span class="src-name">{{ item.title.display_title }}</span></a>
+            <span class="src-counts muted">{{ item.episodes }} 集</span>
+          {% else %}
+            <span><span class="dot dot-sw"></span>{{ sw.name }}</span>
+            <span class="src-counts muted">待拉取</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted">尚未同步栏目。</p>{% endif %}
+    </div>
+
+    <div class="source-col">
+      <h3>YouTube 科普频道</h3>
+      {% if sources.channels %}
+      <ul class="source-list">
+        {% for item in sources.channels %}{% set ch = item.channel %}
+        <li>
+          <a href="/titles?channel={{ ch.key }}">
+            <span class="dot dot-yt"></span>
+            <span class="src-name">{{ ch.name }}</span>
+          </a>
+          <span class="src-counts muted">
+            <a href="/titles?channel={{ ch.key }}">{{ item.included }} 条</a>
+            {% if item.pending %} · <a href="/review?source=channel:{{ ch.key }}" class="warn-link">审 {{ item.pending }}</a>{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted">尚未同步频道。</p>{% endif %}
+    </div>
+  </div>
 </section>
 {% endif %}
 
-<section class="card">
-  <h2>配置检查
-    {% if check.ok %}<span class="badge ok">通过</span>{% else %}<span class="badge bad">有错误</span>{% endif %}
-  </h2>
-  <table>
-    <thead><tr><th>文件</th><th>条目数</th><th>还没查编号</th></tr></thead>
-    <tbody>
-    {% for name, st in check.stats.items() %}
-      <tr><td>{{ name }}</td><td>{{ st.count }}</td><td>{{ st.missing_ids if st.missing_ids is not none else "—" }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% if check.errors %}
-  <h3>错误</h3>
-  <ul class="errors">{% for e in check.errors %}<li>{{ e }}</li>{% endfor %}</ul>
-  {% endif %}
-  {% if check.warnings %}
-  <details>
-    <summary>提醒（{{ check.warnings|length }} 条，现在不用处理）</summary>
-    <ul class="warnings">{% for w in check.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
-  </details>
-  {% endif %}
-</section>
+<details class="card ops-fold" {% if not db.up_to_date or not check.ok or not last_discover %}open{% endif %}>
+  <summary>
+    <span>系统状态与运行记录</span>
+    <span class="ops-badges">
+      {% if check.ok %}<span class="badge ok">配置通过</span>{% else %}<span class="badge bad">配置有错误</span>{% endif %}
+      {% if db.up_to_date %}<span class="badge ok">数据库正常</span>
+      {% elif not db.exists %}<span class="badge bad">未初始化</span>
+      {% else %}<span class="badge bad">需要升级</span>{% endif %}
+      {% if last_discover %}
+        <span class="muted">最近发现：{{ last_discover.finished_at|localtime("%Y-%m-%d %H:%M") }}（新增 {{ last_discover.stats.get("new", 0) }} 条）</span>
+      {% endif %}
+    </span>
+  </summary>
 
-<section class="card">
-  <h2>数据库
-    {% if db.up_to_date %}<span class="badge ok">正常</span>
-    {% elif not db.exists %}<span class="badge bad">未初始化</span>
-    {% else %}<span class="badge bad">需要升级</span>{% endif %}
-  </h2>
-  <p class="muted">{{ settings.db_path }}</p>
-  {% if not db.up_to_date %}<p>请运行 <code>uv run doc db upgrade</code></p>{% endif %}
-  <p class="muted">表结构版本：{{ db.current or "—" }}（最新 {{ db.head }}）</p>
-</section>
+  <div class="ops-body">
+    {% if db.up_to_date %}
+      {% if last_discover %}
+      {% set st = last_discover.stats %}
+      <p>最近一次发现新内容：{{ last_discover.finished_at|localtime }}，
+        <span class="status {{ last_discover.status }}">{{ STATUS_ZH.get(last_discover.status, last_discover.status) }}</span>，
+        新增 {{ st.get("new", 0) }} 条。</p>
+      {% if st.get("fatal") %}<p class="errors">✗ {{ st.fatal }}</p>{% endif %}
+      {% for key, t in st.get("targets", {}).items() if t.error %}
+        <p class="errors">✗ {{ key }}：{{ t.error }}</p>
+      {% endfor %}
+      {% else %}
+      <p class="muted">还没有采集过数据。运行 <code>uv run doc discover</code>。</p>
+      {% endif %}
+    {% endif %}
 
-<section class="card">
-  <h2>最近运行</h2>
-  {% if runs %}
-  <table>
-    <thead><tr><th>#</th><th>任务</th><th>触发</th><th>状态</th><th>开始</th><th>结束</th></tr></thead>
-    <tbody>
-    {% for r in runs %}
-      <tr>
-        <td>{{ r.id }}</td>
-        <td>{{ r.task }}</td>
-        <td>{{ TRIGGER_ZH.get(r.trigger, r.trigger) }}</td>
-        <td><span class="status {{ r.status }}">{{ STATUS_ZH.get(r.status, r.status) }}</span></td>
-        <td>{{ r.started_at|localtime }}</td>
-        <td>{{ r.finished_at|localtime }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="muted">还没有运行记录。</p>
-  {% endif %}
-</section>
+    <h3>配置检查 {% if check.ok %}<span class="badge ok">通过</span>{% else %}<span class="badge bad">有错误</span>{% endif %}</h3>
+    <table>
+      <thead><tr><th>文件</th><th>条目数</th><th>还没查编号</th></tr></thead>
+      <tbody>
+      {% for name, st in check.stats.items() %}
+        <tr><td>{{ name }}</td><td>{{ st.count }}</td><td>{{ st.missing_ids if st.missing_ids is not none else "—" }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if check.errors %}
+    <ul class="errors">{% for e in check.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if check.warnings %}
+    <details>
+      <summary>提醒（{{ check.warnings|length }} 条，扩展池暂未启用）</summary>
+      <ul class="warnings">{% for w in check.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+
+    <h3>数据库</h3>
+    <p class="muted">{{ settings.db_path }} · 表结构版本：{{ db.current or "—" }}（最新 {{ db.head }}）</p>
+    {% if not db.up_to_date %}<p>请运行 <code>uv run doc db upgrade</code></p>{% endif %}
+
+    <h3>最近运行</h3>
+    {% if runs %}
+    <table>
+      <thead><tr><th>#</th><th>任务</th><th>触发</th><th>状态</th><th>开始</th><th>结束</th></tr></thead>
+      <tbody>
+      {% for r in runs %}
+        <tr>
+          <td>{{ r.id }}</td>
+          <td>{{ r.task }}</td>
+          <td>{{ TRIGGER_ZH.get(r.trigger, r.trigger) }}</td>
+          <td><span class="status {{ r.status }}">{{ STATUS_ZH.get(r.status, r.status) }}</span></td>
+          <td>{{ r.started_at|localtime }}</td>
+          <td>{{ r.finished_at|localtime }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">还没有运行记录。</p>
+    {% endif %}
+  </div>
+</details>
 {% endblock %}

@@ -19,47 +19,50 @@ themes:
     text: [science, scientist, scientific, 科学, 科学家]
   science.space:
     tmdb: [space, outer space, astronomy, universe, planet, solar system, black hole, astronaut, cosmology]
-    text: [universe, cosmos, galaxy, galaxies, black hole, astronomy, astronomer, solar system, 宇宙, 天文, 星系, 黑洞]
+    text: [universe, cosmos, galaxy, galaxies, black hole, astronomy, astronomer, solar system, mars, saturn, jupiter, pluto, venus, moon, lunar, asteroid, asteroids, comet, meteor, meteors, hubble, telescope, webb, supernova, dark energy, dark matter, big bang, exoplanet, voyager, cassini, artemis, astronaut, space shuttle, space junk, starlight, 宇宙, 天文, 星系, 黑洞, 行星, 火星, 望远镜]
   science.physics:
     tmdb: [physics, quantum mechanics, particle physics]
-    text: [physics, quantum, 物理, 量子]
+    text: [physics, quantum, higgs, gravity, gravitational, relativity, particle, cern, atom, atoms, nuclear fusion, light, spectrum, sound wave, sound waves, time machine, infinity, entropy, magnet, magnets, electricity, laser, lasers, 物理, 量子, 引力, 粒子]
   science.chemistry:
     tmdb: [chemistry, chemical]
-    text: [chemistry, 化学]
+    text: [chemistry, chemical, molecule, molecules, element, elements, periodic table, material, materials, polymer, alloy, battery, batteries, plastic, plastics, glass, steel, 化学, 材料, 元素]
   science.life:
     tmdb: [evolution, biology, genetics, dna, dinosaur, prehistory]
-    text: [evolution, biology, genetics, dinosaur, dinosaurs, 进化, 演化, 生物学, 恐龙]
+    text: [evolution, evolving, biology, genetics, genome, dna, dinosaur, dinosaurs, fossil, fossils, prehistoric, mammoth, neanderthal, species, extinct, extinction, microbe, microbes, synthetic biology, 进化, 演化, 生物学, 恐龙, 化石, 基因]
   science.medicine:
     tmdb: [medicine, human body, brain, disease, virus, pandemic, health]
-    text: [human body, the brain, medicine, medical, disease, virus, 人体, 医学, 疾病, 病毒]
+    text: [human body, medicine, medical, disease, virus, viruses, pandemic, coronavirus, covid, vaccine, vaccines, cancer, malaria, ebola, alzheimer, surgery, surgeon, transplant, heart, diet, fat, sugar, calorie, calories, exercise, sleep, ageing, aging, vitamin, pain, painkiller, opioid, superbug, superbugs, allergy, allergies, placebo, body clock, organ, health, 人体, 医学, 疾病, 病毒, 癌症, 疫苗, 饮食, 健康]
+  science.mind:
+    tmdb: [brain, psychology, memory, mental health]
+    text: [brain, psychology, psychological, memory, consciousness, intelligence, genius, decision, decisions, personality, autism, adhd, ocd, psychopath, lying, honesty, laughter, senses, seeing, taste, mental, mind, 大脑, 心理, 意识, 记忆, 智力]
   science.math:
     tmdb: [mathematics, mathematician]
-    text: [mathematics, mathematician, 数学]
+    text: [mathematics, mathematician, maths, math, algorithm, algorithms, statistics, stats, probability, geometry, calculus, prime number, 数学, 算法, 统计]
   science.earth:
     tmdb: [climate change, global warming, geology, volcano, earthquake, weather]
-    text: [climate change, global warming, geology, volcano, volcanoes, earthquake, 气候, 地质, 火山, 地震]
+    text: [climate change, climate, global warming, geology, geological, volcano, volcanoes, earthquake, earthquakes, weather, hurricane, tsunami, avalanche, sinkhole, glacier, antarctica, arctic, ice age, atmosphere, core, continent, continents, carbon, flood, floods, 气候, 地质, 火山, 地震, 天气, 南极]
 
   engineering:
     tmdb: [engineering, technology, invention]
-    text: [engineering, engineer, engineers, technology, invention, 工程, 科技, 技术]
+    text: [engineering, engineer, engineers, technology, invention, inventions, drone, drones, sewage, tunnel, dam, dams, sewer, radar, sonar, engine, turbine, 工程, 科技, 技术, 发明]
   engineering.megaprojects:
     tmdb: [architecture, construction, skyscraper, bridge, megastructure]
-    text: [skyscraper, megastructure, bridge building, construction, 超级工程, 摩天大楼, 大桥]
+    text: [skyscraper, megastructure, bridge, bridges, construction, concrete, foundation, tunnel, tunnels, dam, levee, canal, stadium, infrastructure, 超级工程, 摩天大楼, 大桥, 隧道, 大坝, 基建]
   engineering.transport:
     tmdb: [aviation, airplane, railway, train, space exploration, rocket, car]
-    text: [aviation, aircraft, railway, rocket, spacecraft, 航空, 航天, 铁路, 火箭]
+    text: [aviation, aircraft, airplane, plane, railway, train, rocket, rockets, spacecraft, driverless, autonomous, ship, submarine, jet, supersonic, helicopter, hyperloop, 航空, 航天, 铁路, 火箭, 飞机, 汽车]
   engineering.manufacturing:
     tmdb: [factory, manufacturing, industry]
-    text: [factory, factories, manufacturing, 工厂, 制造]
+    text: [factory, factories, manufacturing, assembly line, production line, chocolate, coffee, cereal, bread, cheese, shoes, bicycle, bicycles, guitar, watch, paper, paint, bottle, bottles, cans, 工厂, 制造, 生产线]
   engineering.energy:
     tmdb: [energy, nuclear power, renewable energy, oil]
-    text: [nuclear power, renewable energy, electricity, 能源, 核电]
+    text: [nuclear power, renewable energy, solar power, wind power, electricity, power grid, grid, fracking, oil rig, fusion, geothermal, hydropower, 能源, 核电, 电网, 电力]
   engineering.accidents:
     tmdb: [disaster, engineering disaster, plane crash, nuclear disaster]
-    text: [disaster, catastrophe, collapse, 灾难, 事故]
+    text: [disaster, catastrophe, collapse, crash, crashes, fukushima, deepwater, mh370, chernobyl, titanic, explosion, blackout, 灾难, 事故, 空难, 车祸]
   engineering.computing:
     tmdb: [computer, internet, artificial intelligence, robot, silicon valley]
-    text: [computer, computers, internet, artificial intelligence, robot, robots, 计算机, 互联网, 人工智能, 机器人]
+    text: [computer, computers, internet, artificial intelligence, ai, robot, robots, robotics, cpu, gpu, chip, chips, transistor, semiconductor, silicon, microchip, wifi, bluetooth, dark web, hacker, hackers, cyber, big data, software, neural network, llm, 计算机, 互联网, 人工智能, 机器人, 芯片, 半导体]
 
   history:
     tmdb: [history, historical, ancient history]

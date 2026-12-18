@@ -1,0 +1,69 @@
+{
+ "id": 900301,
+ "name": "Wonders of the Universe",
+ "original_name": "Wonders of the Universe",
+ "original_language": "en",
+ "first_air_date": "2011-03-06",
+ "overview": "Professor Brian Cox explores the physics of the cosmos, gravity, time and stars.",
+ "genres": [
+  {
+   "id": 99,
+   "name": "Documentary"
+  }
+ ],
+ "networks": [
+  {
+   "id": 332,
+   "name": "BBC Two",
+   "logo_path": null,
+   "origin_country": "GB"
+  }
+ ],
+ "production_companies": [
+  {
+   "id": 3324,
+   "name": "BBC"
+  }
+ ],
+ "keywords": {
+  "results": [
+   {
+    "id": 2001,
+    "name": "universe"
+   }
+  ]
+ },
+ "external_ids": {
+  "imdb_id": "tt1854226",
+  "tvdb_id": null,
+  "wikidata_id": null
+ },
+ "translations": {
+  "translations": [
+   {
+    "iso_3166_1": "CN",
+    "iso_639_1": "zh",
+    "name": "普通话",
+    "english_name": "Mandarin",
+    "data": {
+     "name": "宇宙的奇迹",
+     "overview": "布莱恩·考克斯教授探索宇宙、引力与时间的奥秘。"
+    }
+   }
+  ]
+ },
+ "vote_average": 8.6,
+ "vote_count": 320,
+ "poster_path": "/wonders.jpg",
+ "seasons": [
+  {
+   "id": 9003011,
+   "season_number": 1,
+   "air_date": "2011-03-06",
+   "episode_count": 4,
+   "name": "Series 1",
+   "overview": ""
+  }
+ ],
+ "next_episode_to_air": null
+}

@@ -55,8 +55,11 @@ def check_config_cmd() -> None:
     settings = _settings()
     typer.echo(f"数据目录：{settings.data_dir}")
     typer.echo(f"配置目录：{settings.config_dir}")
-    typer.echo(f"代理：{settings.proxy_url or '未设置（迭代 1 起境外接口需要）'}")
+    typer.echo(f"代理：{settings.proxy_url or '未设置（本地直连或云主机直连）'}")
     typer.echo(f"TMDB key：{'已设置' if settings.tmdb_api_key else '未设置（采集 TMDB 时需要）'}")
+    typer.echo(
+        f"YouTube key：{'已设置' if settings.youtube_api_key else '未设置（采集 YouTube 时需要）'}"
+    )
     typer.echo("")
 
     result = check_config(settings.config_dir)
@@ -102,25 +105,52 @@ def _save_run(settings: Settings, result) -> None:
 
 
 class Source(StrEnum):
+    all = "all"
     tmdb = "tmdb"
+    youtube = "youtube"
 
 
 @app.command()
 def discover(
-    source: Annotated[Source, typer.Option(help="只跑某个来源（迭代 1 只有 tmdb）")] = Source.tmdb,
+    source: Annotated[
+        Source | None, typer.Option(help="采集来源：all / tmdb / youtube（默认按参数自动选择）")
+    ] = None,
     brand: Annotated[str | None, typer.Option(help="只跑某个品牌，写编号，如 UK-2")] = None,
     series: Annotated[str | None, typer.Option(help="只跑某个重点栏目，写简称，如 nova")] = None,
+    channel: Annotated[
+        str | None, typer.Option(help="只跑某个 YouTube 频道，写简称，如 veritasium")
+    ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="只抓取和初筛，列出会新增什么，不写数据库")
     ] = False,
 ) -> None:
-    """发现新内容（迭代 1：TMDB，试点品牌和栏目）。"""
+    """发现新内容（TMDB 品牌/重点栏目 + YouTube 科普频道）。"""
     from documentary.core.http import SourceError
-    from documentary.pipeline.discover import TargetNotFound, discover_tmdb
+    from documentary.pipeline import discover as discover_mod
+    from documentary.pipeline.discover import DiscoverResult, TargetNotFound
 
-    if brand and series:
-        typer.secho("✗ --brand 和 --series 只能选一个", fg="red", err=True)
+    selected = sum(bool(x) for x in (brand, series, channel))
+    if selected > 1:
+        typer.secho("✗ --brand、--series、--channel 只能选一个", fg="red", err=True)
         raise typer.Exit(2)
+
+    if source is None:
+        if channel:
+            eff_source = Source.youtube
+        elif brand or series:
+            eff_source = Source.tmdb
+        else:
+            eff_source = Source.all
+    else:
+        eff_source = source
+
+    if eff_source == Source.tmdb and channel:
+        typer.secho("✗ --channel 只能搭配 --source youtube", fg="red", err=True)
+        raise typer.Exit(2)
+    if eff_source == Source.youtube and (brand or series):
+        typer.secho("✗ --brand / --series 只能搭配 --source tmdb", fg="red", err=True)
+        raise typer.Exit(2)
+
     settings = _settings()
     try:
         catalog = load_catalog(settings.config_dir)
@@ -132,23 +162,50 @@ def discover(
         typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
         raise typer.Exit(1)
 
-    params = {"source": source.value, "brand": brand, "series": series, "dry_run": dry_run}
+    params = {
+        "source": eff_source.value,
+        "brand": brand,
+        "series": series,
+        "channel": channel,
+        "dry_run": dry_run,
+    }
     engine = make_engine(settings)
 
-    def go(run_id: int | None):
-        return discover_tmdb(
-            engine,
-            settings,
-            catalog,
-            brand=brand,
-            series=series,
-            dry_run=dry_run,
-            run_id=run_id,
-            progress=typer.echo,
-        )
+    def go(run_id: int | None) -> DiscoverResult:
+        combined = DiscoverResult(dry_run=dry_run)
+        if eff_source in (Source.tmdb, Source.all):
+            r_tmdb = discover_mod.discover_tmdb(
+                engine,
+                settings,
+                catalog,
+                brand=brand,
+                series=series,
+                dry_run=dry_run,
+                run_id=run_id,
+                progress=typer.echo,
+            )
+            combined.targets.extend(r_tmdb.targets)
+            combined.requests += r_tmdb.requests
+            if r_tmdb.fatal:
+                combined.fatal = r_tmdb.fatal
+        if eff_source in (Source.youtube, Source.all):
+            r_yt = discover_mod.discover_youtube(
+                engine,
+                settings,
+                catalog,
+                channel=channel,
+                dry_run=dry_run,
+                run_id=run_id,
+                progress=typer.echo,
+            )
+            combined.targets.extend(r_yt.targets)
+            combined.requests += r_yt.requests
+            if r_yt.fatal and not combined.fatal:
+                combined.fatal = r_yt.fatal
+        return combined
 
     try:
-        if dry_run:  # dry-run 什么都不写，运行记录也不记
+        if dry_run:
             result = go(None)
         else:
             with record_run(engine, "discover", params=params) as run:
@@ -184,12 +241,13 @@ def _print_discover(result) -> None:
             typer.echo(f"\n—— {t.label}：会新增 {len(t.new)} 条 ——")
             for it in t.new:
                 year = it.year or "    "
+                ref = it.external_id or (f"TMDB {it.tmdb_id}" if it.tmdb_id else "")
                 typer.echo(
                     f"  {year}  {it.title}  [{TRACKING_ZH.get(it.status, it.status)}"
-                    f"，{sugg_zh[it.suggestion]}]  TMDB {it.tmdb_id}"
+                    f"，{sugg_zh[it.suggestion]}]  {ref}"
                 )
     verb = "会新增" if result.dry_run else "新增"
-    typer.echo(f"\n汇总（TMDB 请求 {result.requests} 次）：")
+    typer.echo(f"\n汇总（API 请求 {result.requests} 次）：")
     total = 0
     for t in result.targets:
         n_inc = sum(1 for i in t.new if i.suggestion == INCLUDE)
@@ -203,6 +261,8 @@ def _print_discover(result) -> None:
         else:
             since = f"{t.since} 起" if t.since else ""
             line = f"{since}找到 {t.found}，{verb} {len(t.new)}"
+            if t.filtered:
+                line += f"（过滤 {t.filtered}）"
             if t.new:
                 line += f"（建议收录 {n_inc}、建议排除 {n_exc}、需人工 {n_man}）"
             if t.seasons_added or t.episodes_added:
@@ -215,9 +275,51 @@ def _print_discover(result) -> None:
     elif result.status == "success":
         typer.secho("✓ 完成", fg="green")
     elif result.status == "partial":
-        typer.secho("⚠ 部分失败：失败的品牌/栏目下次从各自上次成功的时间继续", fg="yellow")
+        typer.secho("⚠ 部分失败：失败的品牌/栏目/频道下次从各自上次成功的时间继续", fg="yellow")
     else:
         typer.secho("✗ 失败", fg="red")
+
+
+@app.command("reclassify-episodes")
+def reclassify_episodes_cmd(
+    series: Annotated[str | None, typer.Option(help="只重分类某个长青栏目，如 horizon")] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="仅统计预计命中数，不写数据库")
+    ] = False,
+) -> None:
+    """重新对长青栏目单集执行内容主题自动分类（跳过人工已确认单集）。"""
+    from documentary.pipeline.discover import TargetNotFound, reclassify_episodes
+
+    settings = _settings()
+    try:
+        catalog = load_catalog(settings.config_dir)
+    except ConfigError as e:
+        for line in e.lines:
+            typer.secho(f"✗ {line}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    if not db_status(settings).up_to_date:
+        typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
+        raise typer.Exit(1)
+
+    engine = make_engine(settings)
+    try:
+        stats = reclassify_episodes(engine, catalog, series_key=series, dry_run=dry_run)
+    except TargetNotFound as e:
+        typer.secho(f"✗ {e}", fg="red", err=True)
+        raise typer.Exit(2) from None
+    finally:
+        engine.dispose()
+
+    typer.echo(
+        f"扫描 {stats['series']} 个长青栏目、共 {stats['episodes_scanned']} 集："
+        f"命中主题 {stats['episodes_classified']} 集，"
+        f"未分类 {stats['episodes_unclassified']} 集，"
+        f"跳过人工已确认 {stats['skipped_confirmed']} 集。"
+    )
+    if dry_run:
+        typer.secho("dry-run：没有写数据库", fg="yellow")
+    else:
+        typer.secho("✓ 单集主题重分类完成", fg="green")
 
 
 @db_app.command("upgrade")
@@ -228,6 +330,43 @@ def db_upgrade() -> None:
     if backup:
         typer.echo(f"已备份：{backup}")
     typer.secho(f"✓ 数据库已是最新（表结构版本 {status.current}）：{settings.db_path}", fg="green")
+
+
+@db_app.command("prune-brand")
+def db_prune_brand(
+    brand_code: Annotated[str, typer.Argument(help="要定向清理的品牌编号，如 ST-1")],
+    apply: Annotated[
+        bool, typer.Option("--apply", help="真正执行删除（不加此参数仅预览）")
+    ] = False,
+) -> None:
+    """定向清理某个已停用品牌下的非重点栏目作品与关联记录（默认仅预览）。"""
+    from documentary.pipeline.maintenance import prune_brand
+
+    settings = _settings()
+    if not db_status(settings).exists:
+        typer.secho("✗ 数据库不存在", fg="red", err=True)
+        raise typer.Exit(1)
+    engine = make_engine(settings)
+    try:
+        rep = prune_brand(engine, brand_code, dry_run=not apply)
+    finally:
+        engine.dispose()
+
+    if not rep.found:
+        typer.secho(f"✗ 数据库里找不到品牌 {rep.brand_code}", fg="red", err=True)
+        raise typer.Exit(2)
+    verb = "已清理" if apply else "预计清理"
+    typer.echo(
+        f"品牌 {rep.brand_code}（{rep.brand_name}）{verb}："
+        f"作品 {rep.titles}、季 {rep.seasons}、集 {rep.episodes}、"
+        f"外部编号 {rep.external_refs}、评分 {rep.ratings}、"
+        f"状态记录 {rep.status_events}（含人工 {rep.manual_events}）、"
+        f"检查点 {rep.checkpoints}；保留关联重点栏目 {rep.kept_series_watch}。"
+    )
+    if not apply:
+        typer.secho("dry-run：未写入数据库，确认无误后加 --apply 执行", fg="yellow")
+    else:
+        typer.secho("✓ 定向清理完成", fg="green")
 
 
 @app.command()

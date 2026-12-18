@@ -1,23 +1,46 @@
-{# 共用的小块：海报、片源按钮、跟踪状态标签、评分 #}
+{# 共用的小块：封面/缩略图、来源标签、片源按钮、跟踪状态标签、评分/播放量、主题标签 #}
 
 {% macro poster(t, cls="poster") -%}
-  {% if t.poster_path %}<img class="{{ cls }}" src="{{ POSTER_BASE }}{{ t.poster_path }}" alt="" loading="lazy">
-  {% else %}<div class="{{ cls }} noposter">无海报</div>{% endif %}
+  {% if t.kind == "video" and t.youtube_video and t.youtube_video.thumbnail_url %}
+    <img class="{{ cls }} thumb-video" src="{{ t.youtube_video.thumbnail_url }}" alt="" loading="lazy">
+  {% elif t.poster_path %}
+    <img class="{{ cls }}" src="{{ POSTER_BASE }}{{ t.poster_path }}" alt="" loading="lazy">
+  {% else %}
+    <div class="{{ cls }} noposter{% if t.kind == 'video' %} thumb-video{% endif %}">无封面</div>
+  {% endif %}
+{%- endmacro %}
+
+{% macro source_badge(t) -%}
+  {% if t.kind == "video" and t.channel %}
+    <span class="src-badge"><span class="dot dot-yt"></span>YouTube · {{ t.channel.name }}</span>
+  {% elif t.series_watch %}
+    <span class="src-badge"><span class="dot dot-sw"></span>重点栏目{% if t.brand %} · {{ t.brand.name }}{% endif %}</span>
+  {% elif t.brand %}
+    {% set dot_cls = "dot-uk2" if t.brand.code == "UK-2" else ("dot-uk1" if t.brand.code == "UK-1" else ("dot-us5" if t.brand.code == "US-5" else "dot-other")) %}
+    <span class="src-badge"><span class="dot {{ dot_cls }}"></span>{{ t.brand.name }}</span>
+  {% else %}
+    <span class="src-badge"><span class="dot dot-other"></span>{{ KINDS.get(t.kind, t.kind) }}</span>
+  {% endif %}
 {%- endmacro %}
 
 {% macro tracking_badge(status) -%}
   <span class="tag t-{{ status }}">{{ TRACKING_ZH.get(status, status) }}</span>
 {%- endmacro %}
 
-{% macro rating(r) -%}
-  {% if r and r[0] %}<span class="rating">TMDB {{ "%.1f"|format(r[0]) }}<small>（{{ r[1] }} 人）</small></span>{% endif %}
+{% macro rating(r, yt=None) -%}
+  {% if r and r[0] %}
+    <span class="rating">TMDB {{ "%.1f"|format(r[0]) }}<small>（{{ r[1] }} 人）</small></span>
+  {% elif yt and yt.view_count is not none %}
+    <span class="rating">{{ yt.view_count|views_zh }}</span>
+  {% endif %}
 {%- endmacro %}
 
-{# 片源状态三个按钮。url：提交地址；current：当前状态；target：htmx 要替换的元素；confirm：先确认 #}
-{% macro lib_buttons(url, current, target, label="", confirm="") -%}
+{# 片源状态三个按钮。url：提交地址；current：当前状态；target：htmx 要替换的元素；confirm：先确认；extra：附带隐藏字段 #}
+{% macro lib_buttons(url, current, target, label="", confirm="", extra=None) -%}
   <form class="libbtns" hx-post="{{ url }}" hx-target="{{ target }}" hx-swap="outerHTML" action="{{ url }}" method="post"
     {% if confirm %}hx-confirm="{{ confirm }}" onsubmit="return confirm(this.getAttribute('hx-confirm'))"{% endif %}>
-    {% if label %}<span class="muted">{{ label }}</span>{% endif %}
+    {% if extra %}{% for ek, ev in extra.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}{% endif %}
+    {% if label %}<span class="muted lib-label">{{ label }}</span>{% endif %}
     {% for key, name in LIBRARY_ZH.items() %}
       <button type="submit" name="status" value="{{ key }}" class="lib {{ key }}{% if key == current %} on{% endif %}">{{ name }}</button>
     {% endfor %}

@@ -85,6 +85,24 @@ class SeriesWatch(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class Channel(Base):
+    """YouTube 频道（config/channels.yaml，每次运行时同步）。"""
+
+    __tablename__ = "channel"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(60), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    youtube_channel_id: Mapped[str | None] = mapped_column(String(40))
+    uploads_playlist_id: Mapped[str | None] = mapped_column(String(40))
+    channel_type: Mapped[str] = mapped_column(String(20), default="independent")
+    min_duration_min: Mapped[int] = mapped_column(Integer, default=10)
+    default_themes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    filters: Mapped[list[str]] = mapped_column(JSON, default=list)
+    auto_include: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class Theme(Base):
     """主题（config/themes.yaml，每次运行时同步）。大类的 parent_key 为空。"""
 
@@ -114,6 +132,7 @@ class Title(Base):
     overview_zh: Mapped[str | None] = mapped_column(Text)
     runtime_min: Mapped[int | None] = mapped_column(Integer)
     brand_id: Mapped[int | None] = mapped_column(ForeignKey("brand.id"))
+    channel_id: Mapped[int | None] = mapped_column(ForeignKey("channel.id"), index=True)
     series_watch_id: Mapped[int | None] = mapped_column(ForeignKey("series_watch.id"))
     producers: Mapped[list[str]] = mapped_column(JSON, default=list)
     discovered_via: Mapped[str] = mapped_column(String(20))  # brand / series_watch / …
@@ -131,7 +150,11 @@ class Title(Base):
     )
 
     brand: Mapped[Brand | None] = relationship()
+    channel: Mapped[Channel | None] = relationship()
     series_watch: Mapped[SeriesWatch | None] = relationship()
+    youtube_video: Mapped[YoutubeVideo | None] = relationship(
+        back_populates="title", uselist=False, cascade="all, delete-orphan"
+    )
     seasons: Mapped[list[Season]] = relationship(
         back_populates="title", order_by="Season.season_number", cascade="all, delete-orphan"
     )
@@ -181,6 +204,47 @@ class Episode(Base):
     library_status: Mapped[str | None] = mapped_column(String(10))  # 长青栏目在这里记
 
     season: Mapped[Season] = relationship(back_populates="episodes")
+    themes: Mapped[list[EpisodeTheme]] = relationship(
+        back_populates="episode", cascade="all, delete-orphan"
+    )
+
+
+class YoutubeVideo(Base):
+    """YouTube 视频补充信息（一对一挂在 kind = video 的作品上）。"""
+
+    __tablename__ = "youtube_video"
+
+    title_id: Mapped[int] = mapped_column(
+        ForeignKey("title.id", ondelete="CASCADE"), primary_key=True
+    )
+    video_id: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_sec: Mapped[int | None] = mapped_column(Integer)
+    view_count: Mapped[int | None] = mapped_column(Integer)
+    like_count: Mapped[int | None] = mapped_column(Integer)
+    stats_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    youtube_category: Mapped[str | None] = mapped_column(String(20))
+    thumbnail_url: Mapped[str | None] = mapped_column(String(300))
+
+    title: Mapped[Title] = relationship(back_populates="youtube_video")
+
+
+class EpisodeTheme(Base):
+    """长青栏目单集内容主题标签（自动初筛 + 人工可改，人工确认后不被覆盖）。"""
+
+    __tablename__ = "episode_theme"
+    __table_args__ = (UniqueConstraint("episode_id", "theme_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(
+        ForeignKey("episode.id", ondelete="CASCADE"), index=True
+    )
+    theme_id: Mapped[int] = mapped_column(ForeignKey("theme.id"), index=True)
+    origin: Mapped[str] = mapped_column(String(10))  # keyword / manual
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    episode: Mapped[Episode] = relationship(back_populates="themes")
+    theme: Mapped[Theme] = relationship()
 
 
 class ExternalRef(Base):

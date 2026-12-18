@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     web_port: int = 8000
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     tmdb_api_key: str | None = None
+    youtube_api_key: str | None = None
 
     @field_validator("data_dir", "config_dir")
     @classmethod
@@ -47,7 +48,7 @@ class Settings(BaseSettings):
             raise ValueError("要以 http:// 或 socks5:// 开头，例如 http://127.0.0.1:10808")
         return v
 
-    @field_validator("tmdb_api_key", mode="before")
+    @field_validator("tmdb_api_key", "youtube_api_key", mode="before")
     @classmethod
     def _blank_is_none(cls, v: Any) -> Any:
         return v.strip() or None if isinstance(v, str) else v
@@ -110,6 +111,7 @@ class Channel(_Item):
     min_duration_min: int
     default_themes: list[str] = []
     filters: list[str] = []
+    auto_include: bool = False
     enabled: bool = True
 
 
@@ -363,11 +365,16 @@ def _cross_check(r: CheckResult) -> None:
         )
 
     for b in c.brands:
-        if b.pilot and not b.tmdb_networks and not b.tmdb_companies:
-            r.errors.append(f"brands.yaml（code={b.code}）：试点品牌要填 TMDB 播出方或出品公司编号")
+        if (b.enabled or b.pilot) and not b.tmdb_networks and not b.tmdb_companies:
+            r.errors.append(
+                f"brands.yaml（code={b.code}）：已启用品牌要填 TMDB 播出方或出品公司编号"
+            )
     for s in c.series:
-        if s.pilot and s.tmdb_tv_id is None:
-            r.errors.append(f"series.yaml（key={s.key}）：试点栏目要填 tmdb_tv_id")
+        if (s.enabled or s.pilot) and s.tmdb_tv_id is None:
+            r.errors.append(f"series.yaml（key={s.key}）：已启用栏目要填 tmdb_tv_id")
+    for ch in c.channels:
+        if ch.enabled and not ch.youtube_channel_id:
+            r.errors.append(f"channels.yaml（key={ch.key}）：已启用频道要填 youtube_channel_id")
 
 
 _ZH = {

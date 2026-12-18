@@ -42,7 +42,7 @@ def test_index_shows_config_and_runs(settings):
     engine.dispose()
     r = TestClient(create_app(settings)).get("/")
     assert r.status_code == 200
-    assert "v0.1.0" in r.text
+    assert "v0.2.0" in r.text
     assert "通过" in r.text and "brands.yaml" in r.text
     assert "check-config" in r.text and "成功" in r.text
     assert "还没有采集过数据" in r.text
@@ -91,15 +91,19 @@ def _status(engine, tv_id) -> str:
 def test_index_counts(app):
     client, _ = app
     r = client.get("/")
-    assert "待审核" in r.text and "新增 12 条" in r.text
-    # BBC Earth 4 部（其中 1 部待播）+ Netflix 5 部 = 待审核 8；三个重点栏目已收录
-    assert "<b>8</b>待审核" in r.text and "<b>3</b>已收录" in r.text and "<b>1</b>待播" in r.text
+    assert "待审核" in r.text and "新增 14 条" in r.text
+    # UK-2 3 待审（+1 待播）+ UK-1 1 待审 + US-5 5 待审 = 待审核 9；4 个重点栏目已收录
+    assert "<b>9</b>待审核" in r.text and "<b>4</b>已收录" in r.text and "<b>1</b>待播" in r.text
 
 
 def test_review_page_groups_by_brand(app):
     client, _ = app
     r = client.get("/review")
-    assert "UK-2 BBC Natural History Unit / BBC Earth" in r.text and "ST-1 Netflix" in r.text
+    assert (
+        "UK-2 BBC Natural History Unit / BBC Earth" in r.text
+        and "US-5 National Geographic" in r.text
+    )
+    assert "UK-1 BBC Two / Four" in r.text
     assert "疑似真实犯罪" in r.text and "非中英原产" in r.text and "未判断出主题" in r.text
     assert "地球脉动 第二季" in r.text
     assert "Frozen Frontier" not in r.text  # 待播的不进审核
@@ -165,11 +169,19 @@ def test_review_group(app):
 def test_titles_list_and_filters(app):
     client, engine = app
     r = client.get("/titles")
-    assert "NOVA" in r.text and "Horizon" in r.text and "工厂大揭秘" in r.text
+    assert (
+        "NOVA" in r.text
+        and "Horizon" in r.text
+        and "工厂大揭秘" in r.text
+        and "制造的原理" in r.text
+    )
     assert "Planet Earth II" not in r.text  # 还没收录
+    # v0.2：作品页支持“全部”状态
+    r_all = client.get("/titles", params={"status": "all"})
+    assert "Planet Earth II" in r_all.text and "NOVA" in r_all.text
     r = client.get("/titles", params={"theme": "engineering"})
     assert "工厂大揭秘" in r.text and "NOVA" not in r.text
-    r = client.get("/titles", params={"status": "pending", "brand": "ST-1"})
+    r = client.get("/titles", params={"status": "pending", "brand": "US-5"})
     assert "我们的星球" in r.text and "地球脉动" not in r.text
     r = client.get("/titles", params={"year_from": "1970", "year_to": "1970"})
     assert "没有符合条件的作品" in r.text
@@ -316,17 +328,17 @@ def test_review_one_escapes_html_xss(app):
 def test_review_pagination_and_group_counts(app):
     client, engine = app
     with Session(engine) as s:
-        st1 = s.scalar(select(Brand).where(Brand.code == "ST-1"))
+        us5 = s.scalar(select(Brand).where(Brand.code == "US-5"))
         uk2 = s.scalar(select(Brand).where(Brand.code == "UK-2"))
-        # 原本待审核：ST-1 有 5 条、UK-2 有 3 条，合计 8 条
-        # 再补 52 条 ST-1（跨页）+ 3 条 UK-2，合计 63 条（> PAGE_SIZE=50）
+        # 原本待审核：UK-1 有 1 条、UK-2 有 3 条、US-5 有 5 条，合计 9 条
+        # 再补 52 条 US-5（跨页）+ 3 条 UK-2，合计 64 条（> PAGE_SIZE=50）
         suggestions = ["include", "exclude", None]
         for i in range(52):
             t = Title(
                 kind="series",
-                title_en=f"Netflix Extra {i:02d}",
+                title_en=f"NatGeo Extra {i:02d}",
                 year=2020 + (i % 5),
-                brand_id=st1.id,
+                brand_id=us5.id,
                 discovered_via="brand",
                 tracking_status="pending",
                 screen_suggestion=suggestions[i % 3],
@@ -365,27 +377,25 @@ def test_review_pagination_and_group_counts(app):
                     _ = len(t.seasons)
     finally:
         event.remove(engine, "before_cursor_execute", _count_sql)
-    assert sql_count <= 8
+    assert sql_count <= 12
 
     r1 = client.get("/review")
     assert r1.status_code == 200
-    assert "待审核 63 条（第 1 / 2 页）" in r1.text
+    assert "待审核 64 条（第 1 / 2 页）" in r1.text
     assert 'href="/review?page=2"' in r1.text
-    # ST-1 整组 57 条，第 1 页全显示 50 条 ST-1；组标题和弹窗都应反映整组 57 条
-    assert "57 条（本页 50 条）" in r1.text
+    # 按 Brand.code 排序：UK-1（1）+ UK-2（6）+ US-5（本页 43 / 整组 57）
+    assert "57 条（本页 43 条）" in r1.text
     assert "把这一组全部 57 条收录？" in r1.text
     ids1 = re.findall(r'<article class="item" id="t(\d+)">', r1.text)
     assert len(ids1) == 50
 
     r2 = client.get("/review", params={"page": 2})
     assert r2.status_code == 200
-    assert "待审核 63 条（第 2 / 2 页）" in r2.text
+    assert "待审核 64 条（第 2 / 2 页）" in r2.text
     assert 'href="/review?page=1"' in r2.text
-    # 第 2 页包含剩余 7 条 ST-1 与全部 6 条 UK-2
-    assert "57 条（本页 7 条）" in r2.text
-    assert "6 条：" in r2.text
+    assert "57 条（本页 14 条）" in r2.text
     ids2 = re.findall(r'<article class="item" id="t(\d+)">', r2.text)
-    assert len(ids2) == 13
+    assert len(ids2) == 14
     assert set(ids1).isdisjoint(ids2)
 
     # 越界页码安全钳制

@@ -1,58 +1,147 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, rating, theme_tags, tracking_badge %}
+{% from "_macros.html" import poster, rating, source_badge, theme_tags, tracking_badge %}
 {% block title %}{{ "待下载" if to_download else "作品" }} · 纪录片跟踪{% endblock %}
-{% block content %}
-<h1>{{ "待下载" if to_download else "作品" }}
-  <small class="muted">{{ page.total }} 部{% if not to_download and f.status != "included" %}（{{ TRACKING_ZH[f.status] }}）{% endif %}</small></h1>
-<form class="filters card" method="get" action="{{ path }}">
-  {% if not to_download %}
-  <label>跟踪状态 <select name="status">
-    {% for k, v in TRACKING_ZH.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
-  </select></label>
-  {% endif %}
-  <label>品牌 <select name="brand"><option value="">全部</option>
-    {% for b in brands %}<option value="{{ b.code }}" {% if f.brand == b.code %}selected{% endif %}>{{ b.code }} {{ b.name }}</option>{% endfor %}
-  </select></label>
-  <label>主题 <select name="theme"><option value="">全部</option>
-    {% for th in themes %}<option value="{{ th.key }}" {% if f.theme == th.key %}selected{% endif %}>{{ th.name }}</option>{% endfor %}
-  </select></label>
-  <label>类型 <select name="kind"><option value="">全部</option>
-    {% for k, v in KINDS.items() %}<option value="{{ k }}" {% if f.kind == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
-  </select></label>
-  <label>年份 <input name="year_from" size="4" inputmode="numeric" value="{{ f.year_from or '' }}"> –
-    <input name="year_to" size="4" inputmode="numeric" value="{{ f.year_to or '' }}"></label>
-  <label>片源 <select name="library"><option value="">全部</option>
-    {% for k, v in library_filters.items() if not (to_download and k == "have") %}<option value="{{ k }}" {% if f.library == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
-  </select></label>
-  <label>排序 <select name="sort">
-    {% for k, v in sorts.items() %}<option value="{{ k }}" {% if f.sort == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
-  </select></label>
-  <button>筛选</button>
-  {% if to_download %}
-    <a class="chip {% if f.library == 'planned' %}on{% endif %}" href="{{ path }}?{{ f.query_string(library='' if f.library == 'planned' else 'planned', page=1) }}">只看计划中</a>
-  {% endif %}
-</form>
 
-{% if not page.rows %}<p class="card muted">没有符合条件的作品。</p>{% endif %}
+{% block rail %}
+<div class="rail">
+  <div class="wrap rail-in">
+    {% if not to_download %}
+    <div class="rail-row">
+      <span class="rail-lab">状态</span>
+      {% for k, v in TRACKING_FILTER_ZH.items() if k != "watching" %}
+        <a class="chip {% if f.status == k %}on{% endif %}" href="{{ path }}?{{ f.query_string(status=k, page=1) }}">{{ v }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="rail-row">
+      <span class="rail-lab">来源</span>
+      <a class="chip {% if not f.brand and not f.channel and not f.kind and not f.series_only %}on{% endif %}"
+         href="{{ path }}?{{ f.query_string(brand='', channel='', kind='', series_only=False, page=1) }}">全部</a>
+      <a class="chip {% if f.series_only %}on{% endif %}"
+         href="{{ path }}?{{ f.query_string(brand='', channel='', kind='', series_only=not f.series_only, page=1) }}"><span class="dot dot-sw"></span>长青栏目</a>
+      <a class="chip {% if f.kind == 'video' and not f.channel %}on{% endif %}"
+         href="{{ path }}?{{ f.query_string(brand='', channel='', kind='' if f.kind == 'video' else 'video', series_only=False, page=1) }}"><span class="dot dot-yt"></span>全部 YouTube</a>
+      {% for b in brands %}
+        {% set dot_cls = "dot-uk2" if b.code == "UK-2" else ("dot-uk1" if b.code == "UK-1" else ("dot-us5" if b.code == "US-5" else "dot-other")) %}
+        <a class="chip {% if f.brand == b.code %}on{% endif %}"
+           href="{{ path }}?{{ f.query_string(brand='' if f.brand == b.code else b.code, channel='', kind='', series_only=False, page=1) }}"><span class="dot {{ dot_cls }}"></span>{{ b.name }}</a>
+      {% endfor %}
+      {% for ch in channels %}
+        <a class="chip {% if f.channel == ch.key %}on{% endif %}"
+           href="{{ path }}?{{ f.query_string(channel='' if f.channel == ch.key else ch.key, brand='', kind='', series_only=False, page=1) }}"><span class="dot dot-yt"></span>{{ ch.name }}</a>
+      {% endfor %}
+    </div>
+
+    <div class="rail-row">
+      <span class="rail-lab">主题</span>
+      <a class="chip {% if not f.theme %}on{% endif %}" href="{{ path }}?{{ f.query_string(theme='', page=1) }}">全部</a>
+      {% for th in themes %}
+        <a class="chip {% if active_parent == th.key %}on{% endif %}"
+           href="{{ path }}?{{ f.query_string(theme='' if f.theme == th.key else th.key, page=1) }}">{{ th.name }}</a>
+      {% endfor %}
+    </div>
+
+    {% if sub_themes %}
+    <div class="rail-row rail-sub">
+      <span class="rail-lab">细分</span>
+      <a class="chip {% if f.theme == active_parent %}on{% endif %}" href="{{ path }}?{{ f.query_string(theme=active_parent, page=1) }}">本类全部</a>
+      {% for st in sub_themes %}
+        <a class="chip {% if f.theme == st.key %}on{% endif %}" href="{{ path }}?{{ f.query_string(theme=st.key, page=1) }}">{{ st.name }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <form class="rail-row rail-controls" method="get" action="{{ path }}">
+      {% if not to_download %}<input type="hidden" name="status" value="{{ f.status }}">{% endif %}
+      {% if f.brand %}<input type="hidden" name="brand" value="{{ f.brand }}">{% endif %}
+      {% if f.channel %}<input type="hidden" name="channel" value="{{ f.channel }}">{% endif %}
+      {% if f.theme %}<input type="hidden" name="theme" value="{{ f.theme }}">{% endif %}
+      {% if f.kind %}<input type="hidden" name="kind" value="{{ f.kind }}">{% endif %}
+      {% if f.series_only %}<input type="hidden" name="series_only" value="1">{% endif %}
+
+      <span class="rail-lab">筛选</span>
+      <label class="inline-field">年份
+        <input name="year_from" size="4" inputmode="numeric" placeholder="从" value="{{ f.year_from or '' }}">–<input name="year_to" size="4" inputmode="numeric" placeholder="至" value="{{ f.year_to or '' }}">
+      </label>
+      <select name="library" aria-label="片源状态" onchange="this.form.submit()">
+        <option value="">片源：全部</option>
+        {% for k, v in library_filters.items() if not (to_download and k == "have") %}
+          <option value="{{ k }}" {% if f.library == k %}selected{% endif %}>片源：{{ v }}</option>
+        {% endfor %}
+      </select>
+      <select name="sort" aria-label="排序" onchange="this.form.submit()">
+        {% for k, v in sorts.items() %}
+          <option value="{{ k }}" {% if f.sort == k %}selected{% endif %}>排序：{{ v }}</option>
+        {% endfor %}
+      </select>
+      <input type="search" name="q" class="rail-q" placeholder="页内搜片名或简介" value="{{ f.q }}" aria-label="页内搜索">
+      <button type="submit">应用</button>
+      {% if to_download %}
+        <a class="chip {% if f.library == 'planned' %}on{% endif %}" href="{{ path }}?{{ f.query_string(library='' if f.library == 'planned' else 'planned', page=1) }}">只看计划中</a>
+      {% endif %}
+      {% if f.has_active_filters %}
+        <a class="chip chip-reset" href="{{ path }}{% if not to_download and f.status != 'included' %}?status={{ f.status }}{% endif %}">清除筛选</a>
+      {% endif %}
+      <span class="rail-count">共 <b>{{ page.total }}</b> 部</span>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>{{ "待下载" if to_download else "作品" }}
+    <small class="muted">{{ page.total }} 部{% if not to_download and f.status != "included" %}（{{ TRACKING_FILTER_ZH[f.status] }}）{% endif %}</small>
+  </h1>
+</div>
+
+{% if not page.rows %}
+  <p class="card empty">没有符合条件的作品，试试放宽主题、年份或状态条件。</p>
+{% else %}
 <div class="rows">
 {% for r in page.rows %}{% set t = r.title %}
-  <article class="item">
-    {{ poster(t, "poster small") }}
+  <article class="item catalog-item">
+    <a class="cover-link" href="/title/{{ t.id }}">{{ poster(t, "poster small") }}</a>
     <div class="body">
-      <h3><a href="/title/{{ t.id }}">{{ t.display_title }}</a>
-        {% if t.title_zh and t.title_en %}<small class="muted">{{ t.title_en }}</small>{% endif %}
-        {% if t.tracking_status != "included" %}{{ tracking_badge(t.tracking_status) }}{% endif %}</h3>
-      <p class="meta">{{ t.year or "—" }} · {{ KINDS.get(t.kind) }}
-        {% if t.brand %}· {{ t.brand.name }}{% endif %}
-        {% if t.series_watch %}· 重点栏目{% endif %}
-        {{ rating(r.rating) }} {{ theme_tags(t) }}</p>
+      <div class="item-head">
+        <h3>
+          <a href="/title/{{ t.id }}">{{ t.display_title }}</a>
+          {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<span class="en-sub">{{ t.title_en }}</span>{% endif %}
+          {% if t.tracking_status != "included" %}{{ tracking_badge(t.tracking_status) }}{% endif %}
+        </h3>
+      </div>
+      <div class="meta">
+        <span class="yr">{{ t.year or "—" }}</span>
+        {{ source_badge(t) }}
+        {% if t.kind == "video" and t.youtube_video %}
+          {% if t.youtube_video.duration_sec %}· <span>{{ t.youtube_video.duration_sec|duration_zh }}</span>{% endif %}
+        {% elif t.per_episode %}
+          · <span>{{ r.library.total }} 集</span>
+        {% elif r.season_count %}
+          · <span>{{ r.season_count }} 季</span>
+        {% endif %}
+        {{ rating(r.rating, t.youtube_video) }}
+        {{ theme_tags(t) }}
+        {% if t.kind == "video" and t.youtube_video %}
+          <a class="ext-pill" href="https://www.youtube.com/watch?v={{ t.youtube_video.video_id }}" target="_blank" rel="noopener">▶ YouTube ↗</a>
+        {% endif %}
+      </div>
+      {% set ov = t.overview_zh or t.overview_en %}
+      {% if ov %}
+        <p class="excerpt">{{ ov }}</p>
+      {% endif %}
       {% if t.tracking_status == "included" %}
-        {% set lib = r.library %}{% include "_row_library.html" %}
+        <div class="item-mark">
+          {% set lib = r.library %}{% include "_row_library.html" %}
+        </div>
       {% endif %}
     </div>
   </article>
 {% endfor %}
 </div>
+{% endif %}
+
 {% if page.pages > 1 %}
 <nav class="pager">
   {% if page.page > 1 %}<a href="{{ path }}?{{ f.query_string(page=page.page - 1) }}">上一页</a>{% endif %}

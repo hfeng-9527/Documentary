@@ -13,7 +13,7 @@ def _use(monkeypatch, settings):
 def test_version():
     result = runner.invoke(cli.app, ["version"])
     assert result.exit_code == 0
-    assert result.output.strip() == __version__ == "0.1.0"
+    assert result.output.strip() == __version__ == "0.2.0"
 
 
 def test_check_config_records_run(monkeypatch, settings):
@@ -60,29 +60,43 @@ def _fake_tmdb(monkeypatch, fake):
     )
 
 
+def _fake_yt(monkeypatch, fake):
+    from functools import partial
+
+    from documentary.pipeline import discover
+
+    monkeypatch.setattr(
+        discover,
+        "discover_youtube",
+        partial(discover.discover_youtube, transport=fake.transport(), sleep=lambda _s: None),
+    )
+
+
 def test_discover_dry_run_then_real(monkeypatch, tmdb_settings):
     from tmdb_mock import FakeTmdb
+    from youtube_mock import FakeYoutube
 
     _use(monkeypatch, tmdb_settings)
     _fake_tmdb(monkeypatch, FakeTmdb())
+    _fake_yt(monkeypatch, FakeYoutube())
     runner.invoke(cli.app, ["db", "upgrade"])
 
     result = runner.invoke(cli.app, ["discover", "--source", "tmdb", "--dry-run"])
     assert result.exit_code == 0, result.output
-    assert "会新增 12 条" in result.output and "dry-run：没有写数据库" in result.output
+    assert "会新增 14 条" in result.output and "dry-run：没有写数据库" in result.output
     assert "Small Town Murders" in result.output and "建议排除" in result.output
     engine = make_engine(tmdb_settings)
     assert recent_runs(engine) == []  # dry-run 不记运行记录
 
-    result = runner.invoke(cli.app, ["discover"])
+    result = runner.invoke(cli.app, ["discover", "--source", "all"])
     assert result.exit_code == 0, result.output
-    assert "合计新增 12 条" in result.output and "✓ 完成" in result.output
+    assert "合计新增 19 条" in result.output and "✓ 完成" in result.output
     result = runner.invoke(cli.app, ["discover", "--brand", "UK-2"])
     assert "合计新增 0 条" in result.output
     runs = recent_runs(engine)
     engine.dispose()
     assert [(r.task, r.status) for r in runs] == [("discover", "success")] * 2
-    assert runs[1].stats["new"] == 12 and runs[1].stats["targets"]["brand:ST-1"]["new"] == 5
+    assert runs[1].stats["new"] == 19 and runs[1].stats["targets"]["brand:US-5"]["new"] == 5
 
 
 def test_discover_bad_key(monkeypatch, tmdb_settings):
@@ -103,8 +117,10 @@ def test_discover_bad_key(monkeypatch, tmdb_settings):
 def test_discover_missing_key(monkeypatch, settings):
     _use(monkeypatch, settings)
     runner.invoke(cli.app, ["db", "upgrade"])
-    result = runner.invoke(cli.app, ["discover"])
+    result = runner.invoke(cli.app, ["discover", "--source", "tmdb"])
     assert result.exit_code == 1 and "缺 TMDB_API_KEY" in result.output
+    result_yt = runner.invoke(cli.app, ["discover", "--source", "youtube"])
+    assert result_yt.exit_code == 1 and "缺 YOUTUBE_API_KEY" in result_yt.output
 
 
 def test_discover_unknown_brand(monkeypatch, tmdb_settings):
