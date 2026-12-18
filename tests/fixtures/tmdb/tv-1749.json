@@ -1,0 +1,65 @@
+{
+ "id": 1749,
+ "name": "How It's Made",
+ "original_name": "How It's Made",
+ "original_language": "en",
+ "first_air_date": "2001-01-06",
+ "overview": "A documentary series showing how everyday items are manufactured.",
+ "genres": [
+  {
+   "id": 99,
+   "name": "Documentary"
+  }
+ ],
+ "networks": [],
+ "production_companies": [],
+ "keywords": {
+  "results": [
+   {
+    "id": 1001,
+    "name": "manufacturing"
+   }
+  ]
+ },
+ "external_ids": {
+  "imdb_id": "tt0835010",
+  "tvdb_id": null,
+  "wikidata_id": null
+ },
+ "translations": {
+  "translations": [
+   {
+    "iso_3166_1": "CN",
+    "iso_639_1": "zh",
+    "name": "普通话",
+    "english_name": "Mandarin",
+    "data": {
+     "name": "制造的原理",
+     "overview": "揭秘日常物品的工厂制造流程。"
+    }
+   }
+  ]
+ },
+ "vote_average": 7.6,
+ "vote_count": 140,
+ "poster_path": "/howitsmade.jpg",
+ "seasons": [
+  {
+   "id": 174901,
+   "season_number": 1,
+   "air_date": "2001-01-06",
+   "episode_count": 13,
+   "name": "Season 1",
+   "overview": ""
+  },
+  {
+   "id": 174915,
+   "season_number": 15,
+   "air_date": "2010-04-02",
+   "episode_count": 2,
+   "name": "Season 15",
+   "overview": ""
+  }
+ ],
+ "next_episode_to_air": null
+}

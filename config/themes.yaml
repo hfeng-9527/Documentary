@@ -9,6 +9,7 @@ themes:
       - {key: science.chemistry, name: 化学/材料}
       - {key: science.life, name: 生命科学/进化}
       - {key: science.medicine, name: 医学/人体}
+      - {key: science.mind, name: 大脑/心理}
       - {key: science.math, name: 数学}
       - {key: science.earth, name: 地球科学/气候}
   - key: engineering

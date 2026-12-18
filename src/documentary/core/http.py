@@ -103,6 +103,10 @@ class HttpClient:
                     return resp.json()
                 if resp.status_code == 401:
                     raise AuthError(self._auth_msg())
+                if resp.status_code in (400, 403):
+                    fatal_msg = self._api_fatal_msg(resp)
+                    if fatal_msg:
+                        raise AuthError(fatal_msg)
                 if resp.status_code == 404:
                     raise NotFound(f"{self.name} 找不到：{redact(str(resp.url))}")
                 err = SourceError(
@@ -133,6 +137,34 @@ class HttpClient:
 
     def _auth_msg(self) -> str:
         return f"{self.name} 拒绝了 API key（401），请检查 .env 的 {self.name.upper()}_API_KEY"
+
+    def _api_fatal_msg(self, resp: httpx.Response) -> str | None:
+        try:
+            body = resp.json()
+        except Exception:
+            return None
+        err = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(err, dict):
+            return None
+        reasons = {
+            str(item.get("reason") or "")
+            for item in (err.get("errors") or [])
+            if isinstance(item, dict)
+        }
+        msg = str(err.get("message") or "")
+        if "quotaExceeded" in reasons or "dailyLimitExceeded" in reasons:
+            return f"{self.name} 今日 API 配额已用尽（{resp.status_code}），请明天再试"
+        if (
+            "keyInvalid" in reasons
+            or "accessNotConfigured" in reasons
+            or "API key not valid" in msg
+            or "API_KEY_INVALID" in msg
+        ):
+            return (
+                f"{self.name} API key 无效或未启用接口（{resp.status_code}），"
+                f"请检查 .env 的 {self.name.upper()}_API_KEY"
+            )
+        return None
 
 
 def _retry_after(resp: httpx.Response) -> float | None:

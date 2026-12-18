@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from documentary.core.config import Catalog
-from documentary.core.models import Brand, SeriesWatch, Theme
+from documentary.core.models import Brand, Channel, SeriesWatch, Theme
 
 
 def sync_catalog(s: Session, catalog: Catalog) -> None:
@@ -32,6 +32,23 @@ def sync_catalog(s: Session, catalog: Catalog) -> None:
         row.since_year, row.enabled = w.since_year, w.enabled
         s.add(row)
     for row in series.values():
+        row.enabled = False
+
+    channels = {ch.key: ch for ch in s.scalars(select(Channel))}
+    for ch in catalog.channels:
+        row = channels.pop(ch.key, None) or Channel(key=ch.key)
+        if row.youtube_channel_id != ch.youtube_channel_id:
+            row.uploads_playlist_id = None
+        row.name = ch.name
+        row.youtube_channel_id = ch.youtube_channel_id
+        row.channel_type = ch.channel_type
+        row.min_duration_min = ch.min_duration_min
+        row.default_themes = list(ch.default_themes)
+        row.filters = list(ch.filters)
+        row.auto_include = ch.auto_include
+        row.enabled = ch.enabled
+        s.add(row)
+    for row in channels.values():
         row.enabled = False
 
     themes = {t.key: t for t in s.scalars(select(Theme))}

@@ -51,10 +51,20 @@ def test_literal_field(config_dir):
     )
 
 
-def test_pilot_needs_id(config_dir):
+def test_enabled_needs_id(config_dir):
     _edit(config_dir / "series.yaml", "tmdb_tv_id: 3562", "tmdb_tv_id: null")
     r = check_config(config_dir)
-    assert any("key=nova" in e and "试点栏目要填 tmdb_tv_id" in e for e in r.errors)
+    assert any("key=nova" in e and "已启用栏目要填 tmdb_tv_id" in e for e in r.errors)
+
+    _edit(
+        config_dir / "channels.yaml",
+        "youtube_channel_id: UCHnyfMqiRRG1u-2MsSQLbXA",
+        "youtube_channel_id: null",
+    )
+    r2 = check_config(config_dir)
+    assert any(
+        "key=veritasium" in e and "已启用频道要填 youtube_channel_id" in e for e in r2.errors
+    )
 
 
 def test_duplicate_key(config_dir):
@@ -81,7 +91,7 @@ def test_missing_file(config_dir):
 def test_unknown_brand_is_warning_only(config_dir):
     r = check_config(config_dir)
     assert r.ok
-    assert any("US-1" in w for w in r.warnings)
+    assert any("US-6" in w for w in r.warnings)
 
 
 def test_settings_relative_dir_resolved_against_project(tmp_path):
@@ -113,5 +123,6 @@ def test_rules_bad_field(config_dir):
 
 
 def test_tmdb_key_blank_is_none(tmp_path):
-    s = Settings(_env_file=None, data_dir=tmp_path, tmdb_api_key="  ")
+    s = Settings(_env_file=None, data_dir=tmp_path, tmdb_api_key="  ", youtube_api_key="  ")
     assert s.tmdb_api_key is None
+    assert s.youtube_api_key is None

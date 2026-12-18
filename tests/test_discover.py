@@ -54,19 +54,22 @@ def test_full_run(env, tmdb_settings):
     result = run()
     assert result.status == "success", [t.error for t in result.targets]
     keys = [t.key for t in result.targets]
-    # 重点栏目在前，品牌在后；只跑试点
+    # 重点栏目在前，品牌在后；v0.2 收口为 4 栏目 + 3 品牌
     assert keys == [
         "series:nova",
         "series:horizon",
         "series:inside-the-factory",
+        "series:how-its-made",
         "brand:UK-2",
-        "brand:ST-1",
+        "brand:UK-1",
+        "brand:US-5",
     ]
     by = {t.key: t for t in result.targets}
     # 播出方两页 + 出品公司一页，900101 两边都有，只算一次
     assert by["brand:UK-2"].found == 4 and len(by["brand:UK-2"].new) == 4
     assert by["brand:UK-2"].since == date(2010, 1, 1)
-    assert len(by["brand:ST-1"].new) == 5
+    assert len(by["brand:UK-1"].new) == 1
+    assert len(by["brand:US-5"].new) == 5
 
     with Session(engine) as s:
         pe2 = _title(s, 68595)
@@ -117,7 +120,7 @@ def test_full_run(env, tmdb_settings):
         assert [(e.old_value, e.new_value, e.actor) for e in events] == [
             (None, "included", "system")
         ]
-        assert s.scalar(select(func.count()).select_from(SourceCheckpoint)) == 5
+        assert s.scalar(select(func.count()).select_from(SourceCheckpoint)) == 7
 
     with RawStore(tmdb_settings.raw_db_path) as raw:
         assert raw.get("tmdb", "tv", "68595")["name"] == "Planet Earth II"
@@ -156,7 +159,7 @@ def test_second_run_adds_nothing(env):
 def test_dry_run_writes_nothing(env, tmdb_settings):
     engine, fake, run = env
     result = run(dry_run=True)
-    assert result.dry_run and sum(len(t.new) for t in result.targets) == 12
+    assert result.dry_run and sum(len(t.new) for t in result.targets) == 14
     with Session(engine) as s:
         assert s.scalar(select(func.count()).select_from(Title)) == 0
         assert s.scalar(select(func.count()).select_from(SourceCheckpoint)) == 0
@@ -171,12 +174,12 @@ def test_only_one_brand(env):
 
 def test_excluded_title_is_not_rediscovered(env):
     engine, fake, run = env
-    run(brand="ST-1")
+    run(brand="US-5")
     with Session(engine) as s:
         _title(s, 900202).tracking_status = "excluded"
         s.query(SourceCheckpoint).delete()  # 让下次从头再查一遍
         s.commit()
-    result = run(brand="ST-1")
+    result = run(brand="US-5")
     assert result.targets[0].new == [] and result.targets[0].known == 5
     with Session(engine) as s:
         assert _title(s, 900202).tracking_status == "excluded"
@@ -188,10 +191,10 @@ def test_brand_failure_does_not_stop_others(env):
     result = run()
     by = {t.key: t for t in result.targets}
     assert result.status == "partial"
-    assert "HTTP 500" in by["brand:ST-1"].error
+    assert "HTTP 500" in by["brand:US-5"].error
     assert by["brand:UK-2"].error is None and len(by["brand:UK-2"].new) == 4
     with Session(engine) as s:
-        cp = s.scalar(select(SourceCheckpoint).where(SourceCheckpoint.scope_key == "brand:ST-1"))
+        cp = s.scalar(select(SourceCheckpoint).where(SourceCheckpoint.scope_key == "brand:US-5"))
         assert cp.last_success_at is None and cp.consecutive_failures == 1
         assert "HTTP 500" in cp.last_error
         ok = s.scalar(select(SourceCheckpoint).where(SourceCheckpoint.scope_key == "brand:UK-2"))

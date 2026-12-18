@@ -1,7 +1,12 @@
-# 正式收录范围 v1
+# 正式收录范围 v1（v0.2 首批收口清单见下方说明）
 
-> 这是**当前有效**的范围定义，汇总了 `01`–`03` 的讨论结果。
-> `[x]` = 收录，`[ ]` = 默认不收。勾选状态是我按已有决定给出的默认值，不同意的直接改。
+> **v0.2 当前启用范围（2026-12-18 收口生效）**：以 `config/brands.yaml`、`config/series.yaml`、`config/channels.yaml` 中 `enabled: true` 为准——
+> - **电视品牌（3 个，2010 起）**：`UK-2` BBC Earth / NHU（`6852 / 9050`）、`UK-1` BBC Two / Four（`332 / 100`）、`US-5` National Geographic（`43`）；`ST-1` Netflix 已移出首批范围。
+> - **重点长青栏目（4 个，2010 起，按集 + 单集内容主题分类）**：NOVA（`3562`）、Horizon（`1966`）、Inside the Factory（`72793`）、How It's Made（`1749`）。
+> - **YouTube 科普频道（4 个，≥ 10 分钟，无排除命中自动收录）**：Veritasium、Branch Education、Mark Rober、Practical Engineering。
+> - 下文其余品牌、长片与频道保留为阶段 4 稳定后的按需扩展池。
+>
+> `[x]` = 规划收录，`[ ]` = 默认不收。
 
 ---
 

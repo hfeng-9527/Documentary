@@ -2,25 +2,28 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}纪录片跟踪{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
   <script src="{{ url_for('static', path='htmx.min.js') }}" defer></script>
 </head>
 <body>
-  <header>
-    <a class="brand" href="/">纪录片跟踪</a>
-    <span class="version">v{{ version }}</span>
-    <nav>
-      <a href="/review">审核</a>
-      <a href="/titles">作品</a>
-      <a href="/to-download">待下载</a>
-    </nav>
-    <form class="search" action="/search" method="get">
-      <input type="search" name="q" placeholder="中文或英文标题" value="{{ q|default('') }}" aria-label="搜索">
-    </form>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <a class="brand" href="/">纪录片跟踪 <span class="version">v{{ version }}</span></a>
+      <nav aria-label="主导航">
+        <a href="/titles" class="{% if nav_path == '/titles' %}on{% endif %}">作品</a>
+        <a href="/to-download" class="{% if nav_path == '/to-download' %}on{% endif %}">待下载</a>
+        <a href="/review" class="{% if nav_path == '/review' %}on{% endif %}">审核{% if pending_badge %}<span class="nav-pill">{{ pending_badge }}</span>{% endif %}</a>
+        <a href="/" class="{% if nav_path == '/' %}on{% endif %}">概览</a>
+      </nav>
+      <form class="search" action="/search" method="get">
+        <input type="search" name="q" placeholder="搜中英文标题" value="{{ q|default('') }}" aria-label="搜索">
+      </form>
+    </div>
   </header>
-  <main>
+  {% block rail %}{% endblock %}
+  <main class="wrap">
     {% block content %}{% endblock %}
   </main>
 </body>

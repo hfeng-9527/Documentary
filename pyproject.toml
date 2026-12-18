@@ -1,6 +1,6 @@
 [project]
 name = "documentary"
-version = "0.1.0"
+version = "0.2.0"
 description = "个人纪录片跟踪：整理主流纪录片，作为家庭 NAS 下载片源的决策依据"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

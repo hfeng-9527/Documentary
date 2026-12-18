@@ -8,7 +8,7 @@ from logging.handlers import RotatingFileHandler
 
 from documentary.core.config import Settings
 
-_SECRET = re.compile(r"\b(api_key|apikey|access_token|token)=([^&\s]+)", re.IGNORECASE)
+_SECRET = re.compile(r"\b(api_key|apikey|access_token|token|key)=([^&\s]+)", re.IGNORECASE)
 
 
 def redact(text: str) -> str:

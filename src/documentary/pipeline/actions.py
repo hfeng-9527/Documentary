@@ -8,7 +8,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from documentary.core.models import Season, Theme, Title, TitleTheme
+from documentary.core.models import Episode, EpisodeTheme, Season, Theme, Title, TitleTheme
 from documentary.pipeline.prescreen import EXCLUDE, INCLUDE
 from documentary.pipeline.states import (
     EXCLUDED,
@@ -57,10 +57,18 @@ def set_themes(s: Session, title: Title, keys: list[str]) -> None:
             keep.discard(key)
 
 
-def apply_group(s: Session, brand_id: int | None, mode: str) -> dict[str, int]:
-    """整组处理一个品牌的待审核条目。mode：all 全部收录 / suggested 按建议处理。"""
-    same_brand = Title.brand_id.is_(None) if brand_id is None else Title.brand_id == brand_id
-    titles = s.scalars(select(Title).where(Title.tracking_status == PENDING, same_brand)).all()
+def apply_group(
+    s: Session, brand_id: int | None, mode: str, *, channel_id: int | None = None
+) -> dict[str, int]:
+    """整组处理一个品牌或 YouTube 频道的待审核条目。mode：all 全部收录 / suggested 按建议处理。"""
+    q = select(Title).where(Title.tracking_status == PENDING)
+    if channel_id is not None:
+        q = q.where(Title.channel_id == channel_id)
+    elif brand_id is not None:
+        q = q.where(Title.brand_id == brand_id)
+    else:
+        q = q.where(Title.brand_id.is_(None), Title.channel_id.is_(None))
+    titles = s.scalars(q).all()
     done = {"included": 0, "excluded": 0, "left": 0}
     for t in titles:
         if mode == "all" or t.screen_suggestion == INCLUDE:
@@ -84,6 +92,32 @@ def mark(s: Session, obj, status: str) -> None:
 def mark_season_episodes(s: Session, season: Season, status: str) -> None:
     for ep in season.episodes:
         set_library(s, ep, status, actor=MANUAL, reason="整季标记")
+
+
+def set_episode_themes(s: Session, episode: Episode, keys: list[str]) -> None:
+    """用人工选择的主题替换长青栏目单集主题，全部标记为人工确认（后续自动重筛不覆盖）。"""
+    themes = {t.key: t for t in s.scalars(select(Theme).where(Theme.key.in_(keys)))}
+    keep = set(themes)
+    for et in list(episode.themes):
+        if et.theme.key not in keep:
+            episode.themes.remove(et)
+        else:
+            et.origin = MANUAL
+            et.confirmed = True
+            keep.discard(et.theme.key)
+    for key in keys:
+        if key in keep:
+            episode.themes.append(
+                EpisodeTheme(theme_id=themes[key].id, origin=MANUAL, confirmed=True)
+            )
+            keep.discard(key)
+
+
+def mark_episodes_batch(
+    s: Session, episodes: list[Episode], status: str, *, reason: str = "按主题批量标记"
+) -> None:
+    for ep in episodes:
+        set_library(s, ep, status, actor=MANUAL, reason=reason)
 
 
 def mark_title(s: Session, title: Title, status: str) -> None:

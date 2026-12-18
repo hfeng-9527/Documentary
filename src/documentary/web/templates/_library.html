@@ -1,33 +1,173 @@
 {% from "_macros.html" import lib_buttons %}
 <section class="card" id="library">
-  <h2>片源 <span class="libsum l-{{ lib.status }}">{{ lib.text }}</span></h2>
+  <div class="section-head">
+    <h2>片源与选集 <span class="libsum l-{{ lib.status }}">{{ lib.text }}</span></h2>
+    {% if t.per_episode and seasons %}
+    <div class="view-tabs" role="tablist" aria-label="浏览方式">
+      <a class="chip {% if view != 'season' %}on{% endif %}" href="/title/{{ t.id }}?view=theme">按内容主题</a>
+      <a class="chip {% if view == 'season' %}on{% endif %}" href="/title/{{ t.id }}?view=season">按季浏览（{{ seasons|length }} 季）</a>
+    </div>
+    {% endif %}
+  </div>
+
   {% if t.kind != "series" %}
-    {{ lib_buttons("/library/title/" ~ t.id, t.library_status, "#library") }}
+    <div class="video-lib-bar">
+      {{ lib_buttons("/library/title/" ~ t.id, t.library_status, "#library", extra={"scope": "detail"}) }}
+    </div>
+
   {% elif not seasons %}
     <p class="muted">TMDB 上还没有季的信息。</p>
+
   {% elif not t.per_episode %}
-  <table class="seasons">
-    <thead><tr><th>季</th><th>首播</th><th>集数</th><th>片源状态</th></tr></thead>
-    <tbody>
-    {% for x in seasons %}{% set se = x.season %}
-      <tr><td>第 {{ se.season_number }} 季{% if se.name and se.name != "Season " ~ se.season_number %} <small class="muted">{{ se.name }}</small>{% endif %}</td>
-        <td>{{ se.air_date or "—" }}</td><td>{{ se.episode_count or "—" }}</td>
-        <td>{{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#library") }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+    <table class="seasons">
+      <thead><tr><th>季</th><th>首播</th><th>集数</th><th>片源状态</th></tr></thead>
+      <tbody>
+      {% for x in seasons %}{% set se = x.season %}
+        <tr><td>第 {{ se.season_number }} 季{% if se.name and se.name != "Season " ~ se.season_number %} <small class="muted">{{ se.name }}</small>{% endif %}</td>
+          <td>{{ se.air_date or "—" }}</td><td>{{ se.episode_count or "—" }}</td>
+          <td>{{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#library") }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+  {% elif view != "season" %}
+    {# —— 长青栏目主视图：按内容主题分类浏览 —— #}
+    <div class="ep-rail">
+      <div class="rail-row">
+        <span class="rail-lab">题材</span>
+        <a class="chip {% if not ep_theme %}on{% endif %}"
+           href="/title/{{ t.id }}?view=theme{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}">全部 {{ ep_total_filtered }}</a>
+        {% for tkey, tname, tcnt in ep_theme_chips %}
+          <a class="chip {% if ep_theme == tkey %}on{% endif %}"
+             href="/title/{{ t.id }}?view=theme&ep_theme={{ '' if ep_theme == tkey else tkey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}">{{ tname }} {{ tcnt }}</a>
+        {% endfor %}
+      </div>
+      <form class="rail-row rail-controls" method="get" action="/title/{{ t.id }}">
+        <input type="hidden" name="view" value="theme">
+        {% if ep_theme %}<input type="hidden" name="ep_theme" value="{{ ep_theme }}">{% endif %}
+        <span class="rail-lab">筛选</span>
+        <select name="ep_year" aria-label="起始年份" onchange="this.form.submit()">
+          <option value="">年份：全部</option>
+          {% for yr in ep_years %}
+            <option value="{{ yr }}" {% if ep_year == yr %}selected{% endif %}>{{ yr }} 年起</option>
+          {% endfor %}
+        </select>
+        <select name="ep_lib" aria-label="片源状态" onchange="this.form.submit()">
+          <option value="">片源：全部</option>
+          {% for lk, lv in LIBRARY_ZH.items() %}
+            <option value="{{ lk }}" {% if ep_lib == lk %}selected{% endif %}>{{ lv }}</option>
+          {% endfor %}
+        </select>
+        <input type="search" name="ep_q" class="rail-q" placeholder="搜单集名或简介" value="{{ ep_q }}" aria-label="搜单集">
+        <button type="submit">应用</button>
+        {% if ep_theme or ep_year or ep_lib or ep_q %}
+          <a class="chip chip-reset" href="/title/{{ t.id }}?view=theme">重置</a>
+        {% endif %}
+      </form>
+    </div>
+
+    {% if not ep_groups %}
+      <p class="empty">没有符合条件的单集。</p>
+    {% else %}
+      {% set ep_ctx = {"view": "theme", "ep_theme": ep_theme or "", "ep_year": ep_year or "", "ep_lib": ep_lib or "", "ep_q": ep_q or ""} %}
+      {% for g in ep_groups %}
+      <details class="ep-group" open>
+        <summary>
+          <span class="ep-group-title">{{ g.name }}</span>
+          <span class="muted">{{ g.total }} 集</span>
+          <span class="libsum">
+            {% if g.have %}<span class="l-have">已入库 {{ g.have }}</span>{% endif %}
+            {% if g.planned %}<span class="l-planned">计划中 {{ g.planned }}</span>{% endif %}
+          </span>
+        </summary>
+        <div class="ep-group-bar">
+          {{ lib_buttons("/library/title/" ~ t.id ~ "/theme-episodes", None, "#library", "本组批量标",
+                         "把“" ~ g.name ~ "”当前显示的 " ~ g.total ~ " 集全部改成这个状态？",
+                         extra={"group_key": g.key, "ep_theme": ep_theme or "", "ep_year": ep_year or "", "ep_lib": ep_lib or "", "ep_q": ep_q or ""}) }}
+        </div>
+        <table class="episodes ep-tbl">
+          <thead><tr><th>年份</th><th>季集</th><th>单集信息与简介</th><th>时长</th><th>片源状态</th></tr></thead>
+          <tbody>
+          {% for item in g.items %}{% set ep = item.episode %}{% set se = item.season %}
+            <tr>
+              <td class="yr ep-meta-m">{{ ep.air_date.year if ep.air_date else (se.air_date.year if se.air_date else "—") }}</td>
+              <td class="ep-code ep-meta-m">第 {{ se.season_number }} 季 E{{ "%02d"|format(ep.episode_number) }}</td>
+              <td class="ep-main">
+                <div class="ep-title">{{ ep.name_zh or ep.name_en or "—" }}
+                  {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                </div>
+                {% if ep.overview %}<p class="ep-ov">{{ ep.overview }}</p>{% endif %}
+                <div class="ep-tags-row">
+                  {% for eth in item.themes %}<span class="tag theme">{{ eth.name }}</span>{% endfor %}
+                  {% if not item.themes %}<span class="tag">未分类</span>{% endif %}
+                  <details class="ep-theme-edit">
+                    <summary>改分类{% if item.confirmed %} ✓{% endif %}</summary>
+                    <form method="post" action="/episode/{{ ep.id }}/themes" hx-post="/episode/{{ ep.id }}/themes" hx-target="#library" hx-swap="outerHTML">
+                      <input type="hidden" name="view" value="theme">
+                      <input type="hidden" name="ep_theme" value="{{ ep_theme or '' }}">
+                      <input type="hidden" name="ep_year" value="{{ ep_year or '' }}">
+                      <input type="hidden" name="ep_lib" value="{{ ep_lib or '' }}">
+                      <input type="hidden" name="ep_q" value="{{ ep_q or '' }}">
+                      {% set emine = item.themes|map(attribute="key")|list %}
+                      <div class="themegrid compact">
+                      {% for th in ep_all_themes %}
+                        <label class="{{ 'parent' if not th.parent_key }}"><input type="checkbox" name="themes" value="{{ th.key }}" {% if th.key in emine %}checked{% endif %}> {{ th.name }}</label>
+                      {% endfor %}
+                      </div>
+                      <button type="submit" class="ok">保存分类</button>
+                    </form>
+                  </details>
+                </div>
+              </td>
+              <td class="muted ep-meta-m">{{ (ep.runtime_min ~ "m") if ep.runtime_min else "—" }}</td>
+              <td class="ep-mark">{{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library", extra=ep_ctx) }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </details>
+      {% endfor %}
+    {% endif %}
+
   {% else %}
-    <p class="muted">长青栏目按集记片源状态。展开一季可以逐集标记，或用“整季标记”。</p>
+    {# —— 长青栏目辅助视图：按季浏览 —— #}
+    <p class="muted">按季倒序浏览。展开一季可逐集标记或修改单集分类，也可用“整季标记”。</p>
     {% for x in seasons|reverse %}{% set se = x.season %}
     <details class="season" {% if open_season == se.id %}open{% endif %}>
       <summary>第 {{ se.season_number }} 季 <span class="muted">{{ se.air_date.year if se.air_date else "" }} · {{ x.total }} 集</span>
-        <span class="libsum">{% if x.have %}已入库 {{ x.have }}/{{ x.total }}{% endif %}{% if x.planned %} 计划中 {{ x.planned }}{% endif %}</span></summary>
-      {{ lib_buttons("/library/season/" ~ se.id ~ "/episodes", None, "#library", "整季标记") }}
-      <table class="episodes">
+        <span class="libsum">{% if x.have %}<span class="l-have">已入库 {{ x.have }}/{{ x.total }}</span>{% endif %}{% if x.planned %} <span class="l-planned">计划中 {{ x.planned }}</span>{% endif %}</span></summary>
+      <div class="ep-group-bar">
+        {{ lib_buttons("/library/season/" ~ se.id ~ "/episodes", None, "#library", "整季标记") }}
+      </div>
+      <table class="episodes ep-tbl">
         <tbody>
         {% for ep in se.episodes %}
-          <tr><td>{{ ep.episode_number }}</td><td>{{ ep.name_zh or ep.name_en or "—" }}</td><td class="muted">{{ ep.air_date or "" }}</td>
-            <td>{{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library") }}</td></tr>
+          <tr>
+            <td class="ep-code ep-meta-m">E{{ "%02d"|format(ep.episode_number) }}</td>
+            <td class="ep-main">
+              <div class="ep-title">{{ ep.name_zh or ep.name_en or "—" }}</div>
+              {% if ep.overview %}<p class="ep-ov">{{ ep.overview }}</p>{% endif %}
+              <div class="ep-tags-row">
+                {% for et in ep.themes %}<span class="tag theme">{{ et.theme.name }}</span>{% endfor %}
+                {% if not ep.themes %}<span class="tag">未分类</span>{% endif %}
+                <details class="ep-theme-edit">
+                  <summary>改分类</summary>
+                  <form method="post" action="/episode/{{ ep.id }}/themes" hx-post="/episode/{{ ep.id }}/themes" hx-target="#library" hx-swap="outerHTML">
+                    <input type="hidden" name="view" value="season">
+                    {% set emine = ep.themes|map(attribute="theme.key")|list %}
+                    <div class="themegrid compact">
+                    {% for th in ep_all_themes %}
+                      <label class="{{ 'parent' if not th.parent_key }}"><input type="checkbox" name="themes" value="{{ th.key }}" {% if th.key in emine %}checked{% endif %}> {{ th.name }}</label>
+                    {% endfor %}
+                    </div>
+                    <button type="submit" class="ok">保存分类</button>
+                  </form>
+                </details>
+              </div>
+            </td>
+            <td class="muted ep-meta-m">{{ ep.air_date or "" }}</td>
+            <td class="ep-mark">{{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library", extra={"view": "season"}) }}</td>
+          </tr>
         {% endfor %}
         </tbody>
       </table>

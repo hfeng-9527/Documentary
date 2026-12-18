@@ -1,54 +1,98 @@
-"""网页用的查询：列表筛选、排序、搜索、统计。网页只读写数据库，不调外部接口。
+"""网页用的查询：多维筛选、排序、搜索、审核过滤、长青栏目单集按主题分组、统计。
 
-作品数量是几千条的量级，筛选条件用 SQL，片源汇总和评分排序查出来后在 Python 里做，足够快。
+网页只读写数据库，不调外部接口。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from urllib.parse import urlencode
 
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.orm import Session, selectinload
 
-from documentary.core.models import Brand, Rating, StatusEvent, Theme, Title, TitleTheme
+from documentary.core.models import (
+    Brand,
+    Channel,
+    Episode,
+    Rating,
+    Season,
+    SeriesWatch,
+    StatusEvent,
+    Theme,
+    Title,
+    TitleTheme,
+)
 from documentary.pipeline.prescreen import EXCLUDE, INCLUDE
 from documentary.pipeline.states import (
     HAVE,
     INCLUDED,
+    MISSING,
     PENDING,
+    PLANNED,
     UPCOMING,
     LibrarySummary,
     library_summaries,
 )
 
 PAGE_SIZE = 50
-SORTS = {"rating": "TMDB 评分", "year": "年份（新的在前）", "title": "标题"}
-KINDS = {"series": "系列", "film": "长片", "video": "YouTube"}
+ALL_STATUS = "all"
+SORTS = {"year": "最新在前", "rating": "评分 / 播放量", "title": "标题"}
+KINDS = {"series": "电视系列", "film": "长片", "video": "YouTube"}
 LIBRARY_FILTERS = {
     "missing": "未入库",
     "planned": "有计划中",
     "partial": "部分入库",
     "have": "全部已入库",
 }
+REVIEW_SUGGESTIONS = {
+    "include": "建议收录",
+    "none": "需人工判断",
+    "exclude": "建议排除",
+}
+YEAR_PRESETS = [2010, 2014, 2018, 2020, 2022, 2024]
 
 
 @dataclass
 class Filters:
     brand: str = ""
+    channel: str = ""
     theme: str = ""
     kind: str = ""
+    series_only: bool = False
     year_from: int | None = None
     year_to: int | None = None
     library: str = ""
     status: str = INCLUDED
-    sort: str = "rating"
+    sort: str = "year"
+    q: str = ""
     page: int = 1
 
     def query_string(self, **override) -> str:
-        from urllib.parse import urlencode
-
         d = {**self.__dict__, **override}
-        return urlencode({k: v for k, v in d.items() if v not in (None, "")})
+        cleaned: dict[str, str | int] = {}
+        for k, v in d.items():
+            if v in (None, "", False):
+                continue
+            if k == "series_only" and v is True:
+                cleaned[k] = "1"
+            else:
+                cleaned[k] = v
+        return urlencode(cleaned)
+
+    @property
+    def has_active_filters(self) -> bool:
+        return bool(
+            self.brand
+            or self.channel
+            or self.theme
+            or self.kind
+            or self.series_only
+            or self.year_from
+            or self.year_to
+            or self.library
+            or self.q
+        )
 
 
 @dataclass
@@ -56,6 +100,7 @@ class Row:
     title: Title
     library: LibrarySummary
     rating: tuple[float | None, int | None] | None = None
+    season_count: int = 0
     themes: list[str] = field(default_factory=list)
 
 
@@ -71,13 +116,24 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
     q = select(Title).options(
         selectinload(Title.series_watch),
         selectinload(Title.brand),
+        selectinload(Title.channel),
+        selectinload(Title.youtube_video),
+        selectinload(Title.seasons),
         selectinload(Title.themes).selectinload(TitleTheme.theme),
     )
-    q = q.where(Title.tracking_status == (INCLUDED if to_download else f.status or INCLUDED))
+    if to_download:
+        q = q.where(Title.tracking_status == INCLUDED)
+    elif f.status and f.status != ALL_STATUS:
+        q = q.where(Title.tracking_status == f.status)
+
     if f.brand:
         q = q.join(Brand, Title.brand_id == Brand.id).where(Brand.code == f.brand)
+    if f.channel:
+        q = q.join(Channel, Title.channel_id == Channel.id).where(Channel.key == f.channel)
     if f.kind:
         q = q.where(Title.kind == f.kind)
+    if f.series_only:
+        q = q.where(Title.series_watch_id.is_not(None))
     if f.year_from:
         q = q.where(Title.year >= f.year_from)
     if f.year_to:
@@ -89,11 +145,22 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
             .where(or_(Theme.key == f.theme, Theme.key.like(f.theme + ".%")))
         )
         q = q.where(Title.id.in_(sub))
-    titles = list(s.scalars(q))
+    if f.q:
+        like = f"%{f.q.strip()}%"
+        q = q.where(
+            or_(
+                Title.title_en.ilike(like),
+                Title.title_zh.like(like),
+                Title.title_original.ilike(like),
+                Title.overview_en.ilike(like),
+                Title.overview_zh.like(like),
+            )
+        )
 
+    titles = list(s.scalars(q))
     lib = library_summaries(s, titles)
-    rows = [Row(t, lib[t.id]) for t in titles]
-    if to_download:  # 待下载：还没全部入库的
+    rows = [Row(t, lib[t.id], season_count=len(t.seasons)) for t in titles]
+    if to_download:
         rows = [r for r in rows if r.library.status not in (HAVE, "none")]
     if f.library:
         rows = [r for r in rows if _match_library(r.library, f.library)]
@@ -101,12 +168,28 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
     ratings = latest_ratings(s, [r.title.id for r in rows])
     for r in rows:
         r.rating = ratings.get(r.title.id)
-    if f.sort == "year":
-        rows.sort(key=lambda r: (r.title.year or 0, r.title.id), reverse=True)
+
+    if f.sort == "rating":
+        rows.sort(
+            key=lambda r: (
+                (r.rating or (None,))[0] or 0.0,
+                (r.title.youtube_video.view_count or 0) if r.title.youtube_video else 0,
+                r.title.year or 0,
+            ),
+            reverse=True,
+        )
     elif f.sort == "title":
         rows.sort(key=lambda r: r.title.display_title.lower())
-    else:
-        rows.sort(key=lambda r: ((r.rating or (None,))[0] or 0, r.title.year or 0), reverse=True)
+    else:  # year：最新在前
+        rows.sort(
+            key=lambda r: (
+                r.title.release_date.toordinal()
+                if r.title.release_date
+                else (r.title.year or 0) * 366,
+                r.title.id,
+            ),
+            reverse=True,
+        )
 
     total = len(rows)
     pages = max(1, -(-total // PAGE_SIZE))
@@ -156,9 +239,7 @@ def search(s: Session, q: str, limit: int = 100) -> list[Title]:
     q = q.strip()
     if not q:
         return []
-    if (
-        len(q) >= 3
-    ):  # 三个字及以上用全文检索（trigram），一两个字用模糊匹配（data-model.md 第 4 节）
+    if len(q) >= 3:
         ids = s.execute(
             text("SELECT rowid FROM title_fts WHERE title_fts MATCH :q LIMIT :n"),
             {"q": '"' + q.replace('"', '""') + '"', "n": limit},
@@ -167,18 +248,45 @@ def search(s: Session, q: str, limit: int = 100) -> list[Title]:
     else:
         like = f"%{q}%"
         cond = or_(
-            Title.title_en.ilike(like), Title.title_zh.like(like), Title.title_original.ilike(like)
+            Title.title_en.ilike(like),
+            Title.title_zh.like(like),
+            Title.title_original.ilike(like),
         )
     rows = s.scalars(
-        select(Title).options(selectinload(Title.brand)).where(cond).limit(limit)
+        select(Title)
+        .options(
+            selectinload(Title.brand),
+            selectinload(Title.channel),
+            selectinload(Title.series_watch),
+            selectinload(Title.youtube_video),
+            selectinload(Title.themes).selectinload(TitleTheme.theme),
+        )
+        .where(cond)
+        .limit(limit)
     ).all()
     order = {INCLUDED: 0, PENDING: 1, UPCOMING: 2}
     return sorted(rows, key=lambda t: (order.get(t.tracking_status, 3), -(t.year or 0)))
 
 
+# ---------- 审核页 ----------
+
+
+@dataclass
+class ReviewFilters:
+    source: str = ""  # "brand:UK-2" / "channel:veritasium" / ""
+    suggestion: str = ""  # "include" / "exclude" / "none" / ""
+    q: str = ""
+    page: int = 1
+
+    def query_string(self, **override) -> str:
+        d = {**self.__dict__, **override}
+        return urlencode({k: v for k, v in d.items() if v not in (None, "")})
+
+
 @dataclass
 class ReviewGroup:
     brand: Brand | None
+    channel: Channel | None
     items: list[Title]
     total: int
     n_include: int
@@ -188,102 +296,379 @@ class ReviewGroup:
     def n_manual(self) -> int:
         return self.total - self.n_include - self.n_exclude
 
+    @property
+    def group_label(self) -> str:
+        if self.brand:
+            return f"{self.brand.code} {self.brand.name}"
+        if self.channel:
+            return f"YouTube · {self.channel.name}"
+        return "其他"
+
 
 @dataclass
 class ReviewPage:
     groups: list[ReviewGroup]
     total: int
+    all_pending: int
     page: int
     pages: int
     page_size: int = PAGE_SIZE
+    source_options: list[tuple[str, str, int]] = field(default_factory=list)
+    suggestion_counts: dict[str, int] = field(default_factory=dict)
 
 
-def review_page(s: Session, page: int = 1, page_size: int = PAGE_SIZE) -> ReviewPage:
-    """待审核条目分页，按品牌分组并保留每个品牌整组的真实计数。"""
-    stat_rows = s.execute(
+def review_page(
+    s: Session,
+    page: int = 1,
+    page_size: int = PAGE_SIZE,
+    *,
+    source: str = "",
+    suggestion: str = "",
+    q_text: str = "",
+) -> ReviewPage:
+    """待审核条目分页，支持按品牌/频道、按初筛建议与关键词过滤，同时保留整组真实计数。"""
+    # 1. 全局待审核统计（用于过滤条上的来源计数与建议计数）
+    all_stat_rows = s.execute(
         select(
             Title.brand_id,
+            Title.channel_id,
             func.count(Title.id),
             func.sum(case((Title.screen_suggestion == INCLUDE, 1), else_=0)),
             func.sum(case((Title.screen_suggestion == EXCLUDE, 1), else_=0)),
         )
         .where(Title.tracking_status == PENDING)
-        .group_by(Title.brand_id)
+        .group_by(Title.brand_id, Title.channel_id)
     ).all()
-    stats_by_brand = {
-        bid: (int(cnt), int(n_inc or 0), int(n_exc or 0)) for bid, cnt, n_inc, n_exc in stat_rows
+    brands_by_id = {b.id: b for b in s.scalars(select(Brand))}
+    channels_by_id = {c.id: c for c in s.scalars(select(Channel))}
+
+    stats_by_group: dict[tuple[int | None, int | None], tuple[int, int, int]] = {}
+    all_pending = 0
+    total_inc = total_exc = 0
+    source_options: list[tuple[str, str, int]] = []
+    for bid, cid, cnt, n_inc, n_exc in all_stat_rows:
+        cnt, n_inc, n_exc = int(cnt), int(n_inc or 0), int(n_exc or 0)
+        stats_by_group[(bid, cid)] = (cnt, n_inc, n_exc)
+        all_pending += cnt
+        total_inc += n_inc
+        total_exc += n_exc
+        if bid and bid in brands_by_id:
+            b = brands_by_id[bid]
+            source_options.append((f"brand:{b.code}", f"{b.code} {b.name}", cnt))
+        elif cid and cid in channels_by_id:
+            ch = channels_by_id[cid]
+            source_options.append((f"channel:{ch.key}", f"YT · {ch.name}", cnt))
+        else:
+            source_options.append(("other", "其他", cnt))
+    source_options.sort(key=lambda x: x[0])
+    sugg_counts = {
+        "include": total_inc,
+        "none": all_pending - total_inc - total_exc,
+        "exclude": total_exc,
     }
-    total = sum(cnt for cnt, _, _ in stats_by_brand.values())
+
+    # 2. 按当前筛选条件构建查询
+    base = (
+        select(Title)
+        .outerjoin(Brand, Title.brand_id == Brand.id)
+        .outerjoin(Channel, Title.channel_id == Channel.id)
+        .where(Title.tracking_status == PENDING)
+    )
+    if source.startswith("brand:"):
+        base = base.where(Brand.code == source.removeprefix("brand:"))
+    elif source.startswith("channel:"):
+        base = base.where(Channel.key == source.removeprefix("channel:"))
+    elif source == "other":
+        base = base.where(Title.brand_id.is_(None), Title.channel_id.is_(None))
+
+    if suggestion == INCLUDE:
+        base = base.where(Title.screen_suggestion == INCLUDE)
+    elif suggestion == EXCLUDE:
+        base = base.where(Title.screen_suggestion == EXCLUDE)
+    elif suggestion == "none":
+        base = base.where(Title.screen_suggestion.is_(None))
+
+    if q_text.strip():
+        like = f"%{q_text.strip()}%"
+        base = base.where(
+            or_(
+                Title.title_en.ilike(like),
+                Title.title_zh.like(like),
+                Title.overview_en.ilike(like),
+                Title.overview_zh.like(like),
+            )
+        )
+
+    total = int(s.scalar(select(func.count()).select_from(base.subquery())) or 0)
     page_size = max(1, page_size)
     pages = max(1, -(-total // page_size))
     page = min(max(1, page), pages)
     if total == 0:
-        return ReviewPage([], 0, 1, 1, page_size)
+        return ReviewPage([], 0, all_pending, 1, 1, page_size, source_options, sugg_counts)
 
     titles = s.scalars(
-        select(Title)
-        .outerjoin(Brand, Title.brand_id == Brand.id)
-        .options(
+        base.options(
             selectinload(Title.brand),
+            selectinload(Title.channel),
+            selectinload(Title.youtube_video),
             selectinload(Title.seasons),
             selectinload(Title.themes).selectinload(TitleTheme.theme),
         )
-        .where(Title.tracking_status == PENDING)
-        .order_by(Brand.code.is_(None), Brand.code, Title.year.desc(), Title.id)
+        .order_by(
+            Brand.code.is_(None),
+            Brand.code,
+            Channel.key.is_(None),
+            Channel.key,
+            Title.year.desc(),
+            Title.id,
+        )
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
 
-    grouped: dict[int | None, tuple[Brand | None, list[Title]]] = {}
+    grouped: dict[
+        tuple[int | None, int | None], tuple[Brand | None, Channel | None, list[Title]]
+    ] = {}
     for t in titles:
-        if t.brand_id not in grouped:
-            grouped[t.brand_id] = (t.brand, [])
-        grouped[t.brand_id][1].append(t)
+        gkey = (t.brand_id, t.channel_id)
+        if gkey not in grouped:
+            grouped[gkey] = (t.brand, t.channel, [])
+        grouped[gkey][2].append(t)
 
     groups = [
         ReviewGroup(
             brand=brand,
+            channel=channel,
             items=items,
-            total=stats_by_brand[bid][0],
-            n_include=stats_by_brand[bid][1],
-            n_exclude=stats_by_brand[bid][2],
+            total=stats_by_group[gkey][0],
+            n_include=stats_by_group[gkey][1],
+            n_exclude=stats_by_group[gkey][2],
         )
-        for bid, (brand, items) in grouped.items()
+        for gkey, (brand, channel, items) in grouped.items()
     ]
-    return ReviewPage(groups=groups, total=total, page=page, pages=pages, page_size=page_size)
+    return ReviewPage(
+        groups=groups,
+        total=total,
+        all_pending=all_pending,
+        page=page,
+        pages=pages,
+        page_size=page_size,
+        source_options=source_options,
+        suggestion_counts=sugg_counts,
+    )
 
 
 def review_groups(s: Session) -> list[tuple[Brand | None, list[Title]]]:
-    """待审核条目按品牌分组（全量）。"""
-    titles = s.scalars(
-        select(Title)
-        .options(
-            selectinload(Title.brand),
-            selectinload(Title.seasons),
-            selectinload(Title.themes).selectinload(TitleTheme.theme),
+    """待审核条目按品牌分组（兼容旧调用）。"""
+    rp = review_page(s, page=1, page_size=10_000)
+    return [(g.brand, g.items) for g in rp.groups]
+
+
+# ---------- 长青栏目单集按内容主题分组 ----------
+
+
+@dataclass
+class EpisodeItem:
+    episode: Episode
+    season: Season
+    themes: list[Theme]
+    confirmed: bool
+
+
+@dataclass
+class EpisodeThemeGroup:
+    key: str  # theme.key 或 "unclassified"
+    name: str
+    items: list[EpisodeItem]
+    have: int
+    planned: int
+
+    @property
+    def total(self) -> int:
+        return len(self.items)
+
+
+def episode_theme_context(
+    title: Title,
+    *,
+    ep_theme: str = "",
+    ep_year: int | None = None,
+    ep_lib: str = "",
+    ep_q: str = "",
+) -> dict:
+    """构建长青栏目单集主题分组视图与筛选计数。"""
+    all_items: list[EpisodeItem] = []
+    years: set[int] = set()
+    for se in title.seasons:
+        for ep in se.episodes:
+            if ep.air_date:
+                years.add(ep.air_date.year)
+            elif se.air_date:
+                years.add(se.air_date.year)
+            ep_themes = sorted((et.theme for et in ep.themes), key=lambda th: th.sort)
+            confirmed = any(et.confirmed for et in ep.themes)
+            all_items.append(EpisodeItem(ep, se, ep_themes, confirmed))
+
+    # 最新播出在前
+    all_items.sort(
+        key=lambda x: (
+            x.episode.air_date.toordinal() if x.episode.air_date else 0,
+            x.season.season_number,
+            x.episode.episode_number,
+        ),
+        reverse=True,
+    )
+
+    # 先应用年份、片源状态、关键词筛选，再统计各主题计数
+    q_low = ep_q.strip().lower()
+    base_items: list[EpisodeItem] = []
+    for item in all_items:
+        yr = (
+            item.episode.air_date.year
+            if item.episode.air_date
+            else (item.season.air_date.year if item.season.air_date else None)
         )
-        .where(Title.tracking_status == PENDING)
-        .order_by(Title.year.desc(), Title.id)
-    ).all()
-    groups: dict[int | None, list[Title]] = {}
-    for t in titles:
-        groups.setdefault(t.brand_id, []).append(t)
-    brands = {b.id: b for b in s.scalars(select(Brand))}
-    out = [(brands.get(bid), items) for bid, items in groups.items()]
-    return sorted(out, key=lambda g: (g[0] is None, g[0].code if g[0] else ""))
+        if ep_year and (yr is None or yr < ep_year):
+            continue
+        if ep_lib and (item.episode.library_status or MISSING) != ep_lib:
+            continue
+        if q_low:
+            hay = " ".join(
+                filter(None, [item.episode.name_en, item.episode.name_zh, item.episode.overview])
+            ).lower()
+            if q_low not in hay:
+                continue
+        base_items.append(item)
+
+    # 按主题聚合
+    buckets: dict[str, tuple[str, int, list[EpisodeItem]]] = {}
+    unclassified: list[EpisodeItem] = []
+    for item in base_items:
+        if not item.themes:
+            unclassified.append(item)
+            continue
+        for th in item.themes:
+            if th.key not in buckets:
+                buckets[th.key] = (th.name, th.sort, [])
+            buckets[th.key][2].append(item)
+
+    groups: list[EpisodeThemeGroup] = []
+    for key, (name, _sort, items) in sorted(
+        buckets.items(), key=lambda kv: (-len(kv[1][2]), kv[1][1])
+    ):
+        have = sum(1 for x in items if x.episode.library_status == HAVE)
+        planned = sum(1 for x in items if x.episode.library_status == PLANNED)
+        groups.append(EpisodeThemeGroup(key, name, items, have, planned))
+    if unclassified:
+        have = sum(1 for x in unclassified if x.episode.library_status == HAVE)
+        planned = sum(1 for x in unclassified if x.episode.library_status == PLANNED)
+        groups.append(EpisodeThemeGroup("unclassified", "未分类", unclassified, have, planned))
+
+    # 主题筛选芯片（总是展示当前年份/状态下的全部主题分布）
+    theme_chips = [(g.key, g.name, g.total) for g in groups]
+
+    # 如果选定了某个主题，只展示该主题组
+    visible_groups = [g for g in groups if g.key == ep_theme] if ep_theme else groups
+
+    return {
+        "ep_groups": visible_groups,
+        "ep_theme_chips": theme_chips,
+        "ep_total_filtered": len(base_items),
+        "ep_total_all": len(all_items),
+        "ep_years": sorted(years, reverse=True),
+        "ep_theme": ep_theme,
+        "ep_year": ep_year,
+        "ep_lib": ep_lib,
+        "ep_q": ep_q,
+    }
+
+
+# ---------- 首页概览与辅助 ----------
 
 
 def counts(s: Session) -> dict[str, int]:
     by_status = dict(
         s.execute(select(Title.tracking_status, func.count()).group_by(Title.tracking_status)).all()
     )
-    included = list(s.scalars(select(Title).where(Title.tracking_status == INCLUDED)))
+    included = list(
+        s.scalars(
+            select(Title)
+            .options(selectinload(Title.series_watch))
+            .where(Title.tracking_status == INCLUDED)
+        )
+    )
     lib = library_summaries(s, included)
     return {
         **by_status,
+        "total_titles": sum(by_status.values()),
+        "to_download_titles": sum(1 for v in lib.values() if v.status not in (HAVE, "none")),
         "planned_titles": sum(1 for v in lib.values() if v.planned),
         "have_titles": sum(1 for v in lib.values() if v.status == HAVE),
     }
+
+
+def source_overview(s: Session) -> dict[str, list[dict]]:
+    """首页快捷浏览入口：各启用品牌、重点栏目与 YouTube 频道的实时计数。"""
+    brands_out = []
+    for b in all_brands(s):
+        n_inc = int(
+            s.scalar(
+                select(func.count(Title.id)).where(
+                    Title.brand_id == b.id,
+                    Title.series_watch_id.is_(None),
+                    Title.tracking_status == INCLUDED,
+                )
+            )
+            or 0
+        )
+        n_pend = int(
+            s.scalar(
+                select(func.count(Title.id)).where(
+                    Title.brand_id == b.id,
+                    Title.series_watch_id.is_(None),
+                    Title.tracking_status == PENDING,
+                )
+            )
+            or 0
+        )
+        brands_out.append({"brand": b, "included": n_inc, "pending": n_pend})
+
+    series_out = []
+    for sw in s.scalars(select(SeriesWatch).where(SeriesWatch.enabled).order_by(SeriesWatch.id)):
+        title = s.scalar(select(Title).where(Title.series_watch_id == sw.id))
+        ep_count = 0
+        if title:
+            ep_count = int(
+                s.scalar(
+                    select(func.count(Episode.id))
+                    .join(Season, Episode.season_id == Season.id)
+                    .where(Season.title_id == title.id)
+                )
+                or 0
+            )
+        series_out.append({"series": sw, "title": title, "episodes": ep_count})
+
+    channels_out = []
+    for ch in all_channels(s):
+        n_inc = int(
+            s.scalar(
+                select(func.count(Title.id)).where(
+                    Title.channel_id == ch.id, Title.tracking_status == INCLUDED
+                )
+            )
+            or 0
+        )
+        n_pend = int(
+            s.scalar(
+                select(func.count(Title.id)).where(
+                    Title.channel_id == ch.id, Title.tracking_status == PENDING
+                )
+            )
+            or 0
+        )
+        channels_out.append({"channel": ch, "included": n_inc, "pending": n_pend})
+
+    return {"brands": brands_out, "series": series_out, "channels": channels_out}
 
 
 def history(s: Session, title: Title) -> list[StatusEvent]:
@@ -304,5 +689,15 @@ def all_themes(s: Session) -> list[Theme]:
     return list(s.scalars(select(Theme).order_by(Theme.sort)))
 
 
-def all_brands(s: Session) -> list[Brand]:
-    return list(s.scalars(select(Brand).order_by(Brand.code)))
+def all_brands(s: Session, *, include_disabled: bool = False) -> list[Brand]:
+    q = select(Brand)
+    if not include_disabled:
+        q = q.where(Brand.enabled.is_(True))
+    return list(s.scalars(q.order_by(Brand.code)))
+
+
+def all_channels(s: Session, *, include_disabled: bool = False) -> list[Channel]:
+    q = select(Channel)
+    if not include_disabled:
+        q = q.where(Channel.enabled.is_(True))
+    return list(s.scalars(q.order_by(Channel.name)))

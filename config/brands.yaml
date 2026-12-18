@@ -1,4 +1,4 @@
-# 电视 / 流媒体品牌（scope.md 第 2 节）
+# 电视 / 流媒体品牌（01-项目总蓝图-v2.md 第四节 · v0.2 收口版）
 # 按品牌发现：TMDB discover 接口 + 纪录片类型（99）+ 下面的播出方 / 出品公司编号。
 #
 # 字段：
@@ -9,10 +9,8 @@
 #   tmdb_companies  TMDB 出品公司编号列表（https://www.themoviedb.org/company/<编号>）
 #   default_themes  默认主题（只给单一主题的品牌设，写 themes.yaml 里的 key）
 #   notes           备注（排除规则提示等）
-#   enabled         是否收录
-#   pilot           是否属于迭代 1 试点
-#
-# 编号为 null 的表示还没查；查到后由你核对。试点品牌在阶段 2 查好，其余在迭代 2a 补全。
+#   enabled         是否收录（true 的条目必须填好 TMDB 编号）
+#   pilot           历史字段（保留兼容，v0.2 起统一按 enabled 驱动）
 
 brands:
   - code: UK-2
@@ -27,24 +25,25 @@ brands:
     enabled: true
     pilot: true
 
-  - code: ST-1
-    name: Netflix
-    start_year: 2015
-    tmdb_networks: [213]      # Netflix
-    tmdb_companies: []
-    default_themes: []        # 综合品牌，主题逐条判断
-    notes: 只收纪录片类型
-    enabled: true
-    pilot: true
-
   - code: UK-1
-    name: BBC（Two / Four / Studios）
+    name: BBC Two / Four
     start_year: 2010
-    tmdb_networks: [332]      # BBC Two；BBC One（4）、BBC Four 等在迭代 2a 决定是否加入
+    tmdb_networks: [332, 100]  # 332 = BBC Two，100 = BBC Four（覆盖科学/历史主持人系列）
     tmdb_companies: []
     default_themes: []
     notes: Storyville 只收符合主题的
     enabled: true
     pilot: false
 
-  # 其余品牌（UK-3 … OT-2）在迭代 2a 按同样格式补全。
+  - code: US-5
+    name: National Geographic
+    start_year: 2010
+    tmdb_networks: [43]       # National Geographic（US）
+    tmdb_companies: []
+    default_themes: []
+    notes: 纪实剧（如 Mars）、真人秀不收
+    enabled: true
+    pilot: false
+
+  # 以下品牌移入阶段 4 之后的按需扩展池（v0.2 暂不启用，避免杂片噪音）：
+  # ST-1 Netflix（213）、US-1/US-2 PBS、US-6 Discovery、ST-2 Apple TV+、ASIA-1 CCTV 等

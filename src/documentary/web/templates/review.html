@@ -1,38 +1,97 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, theme_tags %}
+{% from "_macros.html" import poster, source_badge, theme_tags %}
 {% block title %}审核 · 纪录片跟踪{% endblock %}
+
+{% block rail %}
+<div class="rail">
+  <div class="wrap rail-in">
+    <div class="rail-row">
+      <span class="rail-lab">来源</span>
+      <a class="chip {% if not rf.source %}on{% endif %}" href="/review?{{ rf.query_string(source='', page=1) }}">全部 {{ review_page.all_pending }}</a>
+      {% for src_key, src_label, src_cnt in review_page.source_options %}
+        <a class="chip {% if rf.source == src_key %}on{% endif %}" href="/review?{{ rf.query_string(source='' if rf.source == src_key else src_key, page=1) }}">{{ src_label }} {{ src_cnt }}</a>
+      {% endfor %}
+    </div>
+    <div class="rail-row">
+      <span class="rail-lab">建议</span>
+      <a class="chip {% if not rf.suggestion %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='', page=1) }}">全部</a>
+      {% for sk, slabel in REVIEW_SUGGESTIONS.items() %}
+        <a class="chip {% if rf.suggestion == sk %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='' if rf.suggestion == sk else sk, page=1) }}">{{ slabel }} {{ review_page.suggestion_counts.get(sk, 0) }}</a>
+      {% endfor %}
+      <form class="review-q-form" method="get" action="/review">
+        {% if rf.source %}<input type="hidden" name="source" value="{{ rf.source }}">{% endif %}
+        {% if rf.suggestion %}<input type="hidden" name="suggestion" value="{{ rf.suggestion }}">{% endif %}
+        <input type="search" name="q" class="rail-q" placeholder="搜待审片名或简介" value="{{ rf.q }}" aria-label="搜待审片名">
+        <button type="submit">筛选</button>
+        {% if rf.source or rf.suggestion or rf.q %}
+          <a class="chip chip-reset" href="/review">清除</a>
+        {% endif %}
+      </form>
+      <span class="rail-count">匹配 <b>{{ total }}</b> 条</span>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
 {% block content %}
-<h1>审核 <small class="muted">待审核 {{ total }} 条{% if review_page.pages > 1 %}（第 {{ review_page.page }} / {{ review_page.pages }} 页）{% endif %}</small></h1>
+<div class="page-head">
+  <h1>审核 <small class="muted">待审核 {{ total }} 条{% if review_page.pages > 1 %}（第 {{ review_page.page }} / {{ review_page.pages }} 页）{% endif %}</small></h1>
+</div>
+
 {% if not groups %}
-<p class="card muted">没有待审核的条目。</p>
+<p class="card empty">没有符合条件的待审核条目。</p>
 {% endif %}
+
 {% for g in groups %}
 {% set brand = g.brand %}
+{% set channel = g.channel %}
 <section class="card group">
-  <h2>{{ brand.code ~ " " ~ brand.name if brand else "其他" }}
-    <small class="muted">{{ g.total }} 条{% if g.total > g.items|length %}（本页 {{ g.items|length }} 条）{% endif %}：建议收录 {{ g.n_include }}、建议排除 {{ g.n_exclude }}、需人工 {{ g.n_manual }}</small>
-  </h2>
-  <div class="groupbtns">
-    <form method="post" action="/review-group" onsubmit="return confirm('把这一组全部 {{ g.total }} 条收录？')">
-      <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
-      <button name="mode" value="all">全部收录</button>
-    </form>
-    <form method="post" action="/review-group" onsubmit="return confirm('建议收录的收录、建议排除的排除，需人工的留下（作用于这一组全部 {{ g.total }} 条）。继续？')">
-      <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
-      <button name="mode" value="suggested">按建议处理</button>
-    </form>
+  <div class="group-head">
+    <h2>{{ g.group_label }}
+      <small class="muted">{{ g.total }} 条{% if g.total > g.items|length %}（本页 {{ g.items|length }} 条）{% endif %}：建议收录 {{ g.n_include }}、建议排除 {{ g.n_exclude }}、需人工 {{ g.n_manual }}</small>
+    </h2>
+    <div class="groupbtns">
+      <form method="post" action="/review-group" onsubmit="return confirm('把这一组全部 {{ g.total }} 条收录？')">
+        <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
+        <input type="hidden" name="channel_id" value="{{ channel.id if channel else '' }}">
+        <button name="mode" value="all" class="ok">全部收录</button>
+      </form>
+      <form method="post" action="/review-group" onsubmit="return confirm('建议收录的收录、建议排除的排除，需人工的留下（作用于这一组全部 {{ g.total }} 条）。继续？')">
+        <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
+        <input type="hidden" name="channel_id" value="{{ channel.id if channel else '' }}">
+        <button name="mode" value="suggested">按建议处理</button>
+      </form>
+    </div>
   </div>
+
   {% for t in g.items %}
   <article class="item" id="t{{ t.id }}">
-    {{ poster(t) }}
+    <a class="cover-link" href="/title/{{ t.id }}">{{ poster(t) }}</a>
     <div class="body">
       <h3><a href="/title/{{ t.id }}">{{ t.display_title }}</a>
-        {% if t.title_zh and t.title_en %}<small class="muted">{{ t.title_en }}</small>{% endif %}</h3>
-      <p class="meta">{{ t.year or "—" }} · {{ KINDS.get(t.kind) }} · 原始语种 {{ t.original_language or "—" }}
-        · {{ t.seasons|length }} 季 {{ theme_tags(t) }}</p>
+        {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<span class="en-sub">{{ t.title_en }}</span>{% endif %}</h3>
+      <div class="meta">
+        <span class="yr">{{ t.year or "—" }}</span>
+        {{ source_badge(t) }}
+        · 原始语种 {{ t.original_language or "—" }}
+        {% if t.kind == "video" and t.youtube_video and t.youtube_video.duration_sec %}
+          · {{ t.youtube_video.duration_sec|duration_zh }}
+        {% else %}
+          · {{ t.seasons|length }} 季
+        {% endif %}
+        {{ theme_tags(t) }}
+      </div>
+      {% set ov = t.overview_zh or t.overview_en %}
+      {% if ov %}
+        <p class="excerpt review-excerpt">{{ ov }}</p>
+      {% endif %}
+      {% if t.overview_zh and t.overview_en %}
+        <details class="overview"><summary>查看英文简介</summary><p>{{ t.overview_en }}</p></details>
+      {% elif ov and ov|length > 160 %}
+        <details class="overview"><summary>展开完整简介</summary><p>{{ ov }}</p></details>
+      {% endif %}
       <p class="sugg s-{{ t.screen_suggestion or 'none' }}"><b>{{ SUGGESTION_ZH[t.screen_suggestion] }}</b>
         {% for r in t.screen_reasons %}<br>· {{ r }}{% endfor %}</p>
-      <details class="overview"><summary>简介</summary>{{ t.overview_zh or t.overview_en or "（没有简介）" }}</details>
       <form class="actions" method="post" action="/review/{{ t.id }}" hx-post="/review/{{ t.id }}" hx-target="#t{{ t.id }}" hx-swap="outerHTML">
         <button name="action" value="include" class="ok">收录</button>
         <input name="reason" placeholder="排除理由（可不填）">
@@ -54,11 +113,12 @@
   {% endfor %}
 </section>
 {% endfor %}
+
 {% if review_page.pages > 1 %}
 <nav class="pager">
-  {% if review_page.page > 1 %}<a href="/review?page={{ review_page.page - 1 }}">上一页</a>{% endif %}
+  {% if review_page.page > 1 %}<a href="/review?{{ rf.query_string(page=review_page.page - 1) }}">上一页</a>{% endif %}
   <span class="muted">第 {{ review_page.page }} / {{ review_page.pages }} 页</span>
-  {% if review_page.page < review_page.pages %}<a href="/review?page={{ review_page.page + 1 }}">下一页</a>{% endif %}
+  {% if review_page.page < review_page.pages %}<a href="/review?{{ rf.query_string(page=review_page.page + 1) }}">下一页</a>{% endif %}
 </nav>
 {% endif %}
 {% endblock %}

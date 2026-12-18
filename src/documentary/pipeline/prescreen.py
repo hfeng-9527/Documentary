@@ -12,6 +12,7 @@ from functools import cache
 
 from documentary.core.config import KeywordRule, Rules
 from documentary.sources.tmdb import TmdbSeries
+from documentary.sources.youtube import YoutubeVideoItem
 
 INCLUDE, EXCLUDE = "include", "exclude"
 ORIGIN_ZH = {
@@ -100,6 +101,88 @@ def screen(
         suggestion = None
         reasons.append("未判断出主题，需人工")
     return Screening(suggestion, reasons, themes)
+
+
+def screen_video(
+    v: YoutubeVideoItem,
+    rules: Rules,
+    theme_names: dict[str, str],
+    *,
+    channel_default: list[str] = (),
+    channel_filters: list[str] = (),
+) -> Screening:
+    """YouTube 视频初筛：频道默认主题 + 标题/标签/简介前段关键词细化 + 排除提示。"""
+    desc_theme = (v.description or "")[:800]
+    desc_excl = (v.description or "")[:400]
+    tags_text = " ".join(v.tags[:20])
+    theme_text = " ".join(filter(None, [v.title, tags_text, desc_theme]))
+    excl_text = " ".join(filter(None, [v.title, tags_text, desc_excl]))
+
+    themes: dict[str, str] = {}
+    evidence: dict[str, str] = {}
+    for key in channel_default:
+        themes.setdefault(key, "default")
+    for key, rule in rules.themes.items():
+        if key in themes:
+            continue
+        hit = _text_hit(rule, theme_text)
+        if hit:
+            themes[key], evidence[key] = "keyword", f"“{hit}”"
+    _prune_parent_themes(themes)
+
+    reasons: list[str] = []
+    excluded = False
+    if v.category_id == "25":  # YouTube News & Politics
+        reasons.append("疑似时政/新闻：YouTube 分类 新闻与政治")
+        excluded = True
+    for rule in rules.exclude:
+        # 精选独立科普频道的标题/前段简介若命中排除关键词，标出疑似排除供人工复核
+        word = _text_hit(rule, excl_text)
+        if word:
+            reasons.append(f"疑似{rule.label}：标题或简介含“{word}”")
+            excluded = True
+    if "politics" in channel_filters and v.category_id == "25":
+        excluded = True
+
+    if themes:
+        parts = []
+        for key, origin in themes.items():
+            how = ORIGIN_ZH[origin] + (f" {evidence[key]}" if key in evidence else "")
+            parts.append(f"{theme_names.get(key, key)}（{how}）")
+        reasons.insert(0, "主题：" + "、".join(parts))
+
+    if excluded:
+        suggestion = EXCLUDE
+    elif themes:
+        suggestion = INCLUDE
+    else:
+        suggestion = None
+        reasons.append("未判断出主题，需人工")
+    return Screening(suggestion, reasons, themes)
+
+
+def classify_episode(
+    name_en: str | None,
+    name_zh: str | None,
+    overview: str | None,
+    rules: Rules,
+) -> dict[str, str]:
+    """长青栏目单集内容主题自动标定。仅返回命中的关键词主题；未命中返回空（UI 归入“未分类”）。"""
+    text = " ".join(filter(None, [name_en, name_zh, overview]))
+    if not text.strip():
+        return {}
+    themes: dict[str, str] = {}
+    for key, rule in rules.themes.items():
+        if _text_hit(rule, text):
+            themes[key] = "keyword"
+    _prune_parent_themes(themes)
+    return themes
+
+
+def _prune_parent_themes(themes: dict[str, str]) -> None:
+    for key in list(themes):
+        if "." not in key and any(k.startswith(key + ".") for k in themes):
+            del themes[key]
 
 
 def _tmdb_hit(rule: KeywordRule, keywords: set[str]) -> str | None:

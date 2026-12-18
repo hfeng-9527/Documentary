@@ -1,15 +1,18 @@
-# YouTube 频道（scope.md 第 4 节）。迭代 2b 按这个格式补全全部频道。
+# YouTube 科普频道（01-项目总蓝图-v2.md 第四节 · v0.2 收口版）
 #
 # 字段：
 #   key                 简称
 #   name                频道名
-#   youtube_channel_id  频道编号（UC 开头），null = 还没查
+#   youtube_channel_id  频道编号（UC 开头 24 位）
 #   channel_type        official 官方 / aggregator 聚合 / independent 独立
-#   min_duration_min    时长门槛（分钟）：官方、聚合 20；独立 5
+#   min_duration_min    时长门槛（分钟）：v0.2 首批独立科普频道统一为 10（过滤 Shorts 与短花絮）
 #   default_themes      默认主题（单一主题频道才设）
-#   filters             额外过滤提示，如 true_crime（要过滤真实犯罪）、politics（要过滤时政）
+#   filters             额外过滤提示，如 true_crime、politics
+#   auto_include        未命中排除规则的视频是否直接“已收录”（true = 精选频道免逐条审核）
 #   enabled             是否收录
 
 channels:
-  - {key: veritasium, name: Veritasium, youtube_channel_id: null, channel_type: independent, min_duration_min: 5, default_themes: [science], filters: [], enabled: true}
-  - {key: real-stories, name: Real Stories, youtube_channel_id: null, channel_type: aggregator, min_duration_min: 20, default_themes: [], filters: [true_crime], enabled: true}
+  - {key: veritasium, name: Veritasium, youtube_channel_id: UCHnyfMqiRRG1u-2MsSQLbXA, channel_type: independent, min_duration_min: 10, default_themes: [science], filters: [], auto_include: true, enabled: true}
+  - {key: branch-education, name: Branch Education, youtube_channel_id: UCdp4_l1vPmpN-gDbUwhaRUQ, channel_type: independent, min_duration_min: 10, default_themes: [engineering.computing], filters: [], auto_include: true, enabled: true}
+  - {key: mark-rober, name: Mark Rober, youtube_channel_id: UCY1kMZp36IQSyNx_9h4mpCg, channel_type: independent, min_duration_min: 10, default_themes: [engineering], filters: [], auto_include: true, enabled: true}
+  - {key: practical-engineering, name: Practical Engineering, youtube_channel_id: UCMOqf8ab-42UUQIdVoKwjlQ, channel_type: independent, min_duration_min: 10, default_themes: [engineering.megaprojects], filters: [], auto_include: true, enabled: true}

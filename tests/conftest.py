@@ -22,5 +22,6 @@ def settings(tmp_path: Path, config_dir: Path) -> Settings:
 @pytest.fixture
 def tmdb_settings(settings: Settings) -> Settings:
     from tmdb_mock import KEY
+    from youtube_mock import YT_KEY
 
-    return settings.model_copy(update={"tmdb_api_key": KEY})
+    return settings.model_copy(update={"tmdb_api_key": KEY, "youtube_api_key": YT_KEY})
