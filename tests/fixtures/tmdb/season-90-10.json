@@ -1,0 +1,15 @@
+{
+  "id": 9010,
+  "season_number": 10,
+  "episodes": [
+    {
+      "id": 901001,
+      "episode_number": 1,
+      "name": "Cockpit Failure",
+      "air_date": "2011-02-27",
+      "runtime": 45,
+      "overview": "Investigators reconstruct an aviation disaster and aircraft cockpit sensor error.",
+      "still_path": "/mayday_s10e01.jpg"
+    }
+  ]
+}

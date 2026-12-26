@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, source_badge %}
+{% from "_macros.html" import en_subtitle, poster, source_badge %}
 {% block title %}长青栏目 · 纪录片跟踪{% endblock %}
 
 {% block content %}
@@ -19,13 +19,13 @@
       <div class="body">
         <div class="evergreen-head">
           <h2><a href="/title/{{ t.id }}">{{ t.display_title }}</a>
-            {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<span class="en-sub">{{ t.title_en }}</span>{% endif %}
+            {{ en_subtitle(t.title_zh, t.title_en) }}
           </h2>
           <div class="meta">
             <span class="yr">{{ item.year_span }}</span>
             {{ source_badge(t) }}
-            · <span>{{ item.seasons }} 季 · {{ item.episodes }} 集</span>
-            {% if item.lib %}· <span class="libsum l-{{ item.lib.status }}">{{ item.lib.text }}</span>{% endif %}
+            <span class="meta-item">{{ item.seasons }} 季 · {{ item.episodes }} 集</span>
+            {% if item.lib %}<span class="libsum l-{{ item.lib.status }}">{{ item.lib.text }}</span>{% endif %}
           </div>
         </div>
         {% if t.display_overview %}

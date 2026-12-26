@@ -1,20 +1,20 @@
 {% from "_macros.html" import lib_buttons, poster, season_poster, source_badge, theme_tags, tracking_badge %}
-<div class="drawer-content" id="drawer-inner">
+<div class="drawer-content" id="drawer-inner" data-drawer-title="作品快速预览">
   <div class="drawer-hero">
     {{ poster(t, "poster", large=False) }}
     <div class="body">
       <h2><a href="/title/{{ t.id }}">{{ t.display_title }}</a></h2>
-      {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<p class="en-sub-block">{{ t.title_en }}</p>{% endif %}
+      {% if t.title_zh and t.title_en and t.title_zh != t.title_en and not has_en_in_zh(t.title_zh, t.title_en) %}<p class="en-sub-block">{{ t.title_en }}</p>{% endif %}
       <div class="meta">
         {{ tracking_badge(t.tracking_status) }}
         <span class="yr">{{ t.year or "—" }}</span>
         {{ source_badge(t) }}
-        {% if t.seasons %}· {{ t.seasons|length }} 季{% endif %}
+        {% if t.seasons %}<span class="meta-item">{{ t.seasons|length }} 季</span>{% endif %}
       </div>
       <div class="detail-tags">{{ theme_tags(t) }}</div>
       <div class="meta">
         {% for r in ratings %}
-          <span class="rating">{{ r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes }} 人）</small></span>
+          <span class="rating{% if r.source == 'imdb' %} rating-imdb{% endif %}">{{ "IMDb" if r.source == "imdb" else r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes|votes_zh }}）</small></span>
         {% endfor %}
         {% if t.kind == "video" and t.youtube_video and t.youtube_video.view_count is not none %}
           <span class="rating">{{ t.youtube_video.view_count|views_zh }}</span>

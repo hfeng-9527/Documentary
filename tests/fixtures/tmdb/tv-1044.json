@@ -1,0 +1,29 @@
+{
+  "id": 1044,
+  "name": "Planet Earth",
+  "original_name": "Planet Earth",
+  "original_language": "en",
+  "first_air_date": "2006-03-05",
+  "overview": "A landmark natural history documentary series exploring Earth's habitats and wildlife.",
+  "genres": [{ "id": 99, "name": "Documentary" }],
+  "networks": [{ "id": 4, "name": "BBC One" }],
+  "production_companies": [{ "id": 9050, "name": "BBC Natural History Unit" }],
+  "keywords": { "results": [{ "id": 1, "name": "wildlife" }] },
+  "external_ids": { "imdb_id": "tt0795176" },
+  "translations": {
+    "translations": [
+      {
+        "iso_3166_1": "CN",
+        "iso_639_1": "zh",
+        "data": { "name": "地球脉动 第一季", "overview": "BBC 划时代自然纪录片。" }
+      }
+    ]
+  },
+  "vote_average": 8.9,
+  "vote_count": 1359,
+  "poster_path": "/pe1.jpg",
+  "seasons": [
+    { "id": 104401, "season_number": 1, "air_date": "2006-03-05", "episode_count": 11, "name": "Season 1", "overview": "" }
+  ],
+  "next_episode_to_air": null
+}

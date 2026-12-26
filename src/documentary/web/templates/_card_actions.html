@@ -1,4 +1,4 @@
-{% from "_macros.html" import lib_buttons, tracking_badge %}
+{% from "_macros.html" import copy_btn, lib_buttons, tracking_badge %}
 <div class="card-actions" id="card-act-{{ t.id }}">
   {% if t.tracking_status == "included" %}
     <div class="card-actions-left">
@@ -30,6 +30,7 @@
     </div>
   {% endif %}
   <div class="card-actions-right">
+    {% if show_copy %}{{ copy_btn(t) }}{% endif %}
     <button type="button" class="btn-sm btn-ghost"
             hx-get="/title/{{ t.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">快速预览</button>
     <a class="btn-sm btn-ghost" href="/title/{{ t.id }}{% if detail_qs %}?{{ detail_qs }}{% endif %}">详情 →</a>

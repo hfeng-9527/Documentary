@@ -1,0 +1,29 @@
+{
+  "id": 4199,
+  "name": "MegaStructures",
+  "original_name": "MegaStructures",
+  "original_language": "en",
+  "first_air_date": "2004-01-01",
+  "overview": "Exploring the construction of the world's largest bridges, tunnels, and skyscrapers.",
+  "genres": [{ "id": 99, "name": "Documentary" }],
+  "networks": [{ "id": 43, "name": "National Geographic" }],
+  "production_companies": [],
+  "keywords": { "results": [{ "id": 1002, "name": "megastructure" }] },
+  "external_ids": { "imdb_id": "tt0421395" },
+  "translations": {
+    "translations": [
+      {
+        "iso_3166_1": "CN",
+        "iso_639_1": "zh",
+        "data": { "name": "伟大工程巡礼", "overview": "揭秘世界顶级超级工程的建造过程。" }
+      }
+    ]
+  },
+  "vote_average": 7.9,
+  "vote_count": 40,
+  "poster_path": "/megastructures.jpg",
+  "seasons": [
+    { "id": 419901, "season_number": 1, "air_date": "2004-09-15", "episode_count": 10, "name": "Season 1", "overview": "" }
+  ],
+  "next_episode_to_air": null
+}

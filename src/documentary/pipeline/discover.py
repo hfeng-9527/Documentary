@@ -19,7 +19,7 @@ import httpx
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, selectinload
 
-from documentary.core.config import Catalog, Settings
+from documentary.core.config import Catalog, Include, Settings
 from documentary.core.http import NotFound, SourceError
 from documentary.core.models import (
     Brand,
@@ -53,7 +53,7 @@ from documentary.pipeline.states import (
     UPCOMING,
     set_tracking,
 )
-from documentary.sources.tmdb import Tmdb, TmdbSeries
+from documentary.sources.tmdb import Tmdb, TmdbMovie, TmdbSeries
 from documentary.sources.youtube import Youtube, YoutubeVideoItem, has_cjk
 
 log = logging.getLogger(__name__)
@@ -137,6 +137,7 @@ def discover_tmdb(
     *,
     brand: str | None = None,
     series: str | None = None,
+    full: bool = False,
     dry_run: bool = False,
     run_id: int | None = None,
     progress: Callable[[str], None] = lambda _msg: None,
@@ -155,7 +156,7 @@ def discover_tmdb(
                 s.commit()  # 清单先提交，后面某个品牌失败回滚时不会连带撤掉
             targets = _pick_tmdb_targets(s, brand, series)
             tmdb = Tmdb(settings, raw, transport=transport, sleep=sleep)
-            job = _TmdbJob(s, tmdb, catalog, run_id, today, dry_run, progress)
+            job = _TmdbJob(s, tmdb, catalog, run_id, today, dry_run, progress, full=full)
             for target in targets:
                 tr = TargetResult(*_target_key(target))
                 result.targets.append(tr)
@@ -242,6 +243,62 @@ def discover_youtube(
             if yt:
                 result.requests = yt.requests
                 yt.close()
+            if raw:
+                raw.close()
+            if dry_run:
+                s.rollback()
+    return result
+
+
+def sync_includes(
+    engine: Engine,
+    settings: Settings,
+    catalog: Catalog,
+    *,
+    dry_run: bool = False,
+    run_id: int | None = None,
+    progress: Callable[[str], None] = lambda _msg: None,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] | None = None,
+    today: date | None = None,
+) -> DiscoverResult:
+    """导入 config/includes.yaml 中已填 TMDB 编号的经典作品（直接标为已收录，幂等跳过已有）。"""
+    today = today or datetime.now(UTC).date()
+    result = DiscoverResult(dry_run=dry_run)
+    tr = TargetResult("includes", "经典回补 (includes.yaml)")
+    result.targets.append(tr)
+    items = [inc for inc in catalog.includes if inc.tmdb_id is not None]
+    tr.found = len(items)
+    if not items:
+        return result
+
+    raw = None if dry_run else RawStore(settings.raw_db_path)
+    tmdb = None
+    with Session(engine) as s:
+        try:
+            sync_catalog(s, catalog)
+            if not dry_run:
+                s.commit()
+            tmdb = Tmdb(settings, raw, transport=transport, sleep=sleep)
+            job = _TmdbJob(s, tmdb, catalog, run_id, today, dry_run, progress)
+            for inc in items:
+                try:
+                    job.run_include(inc, tr)
+                except SourceError as e:
+                    if e.fatal:
+                        result.fatal = str(e)
+                        tr.error = str(e)
+                        break
+                    log.warning(
+                        "经典回补 %s (%s/%s) 失败，跳过：%s", inc.title, inc.kind, inc.tmdb_id, e
+                    )
+                    progress(f"[经典回补] 跳过 {inc.title}：{e}")
+            if not result.fatal:
+                job.commit()
+        finally:
+            if tmdb:
+                result.requests = tmdb.requests
+                tmdb.close()
             if raw:
                 raw.close()
             if dry_run:
@@ -436,9 +493,12 @@ class _BaseJob:
 class _TmdbJob(_BaseJob):
     source_name = "tmdb"
 
-    def __init__(self, s, tmdb: Tmdb, catalog, run_id, today, dry_run, progress):
+    def __init__(
+        self, s, tmdb: Tmdb, catalog, run_id, today, dry_run, progress, *, full: bool = False
+    ):
         super().__init__(s, catalog, run_id, today, dry_run, progress)
         self.tmdb = tmdb
+        self.full = full
 
     def run_series(self, sw: SeriesWatch, tr: TargetResult) -> None:
         tv = self.tmdb.series(sw.tmdb_tv_id)
@@ -466,7 +526,7 @@ class _TmdbJob(_BaseJob):
 
     def run_brand(self, b: Brand, tr: TargetResult) -> None:
         cp = self._checkpoint(tr.key)
-        if cp.last_success_at:
+        if not self.full and cp.last_success_at:
             last = cp.last_success_at
             last = last if last.tzinfo else last.replace(tzinfo=UTC)
             since = (last - OVERLAP).date()
@@ -504,13 +564,108 @@ class _TmdbJob(_BaseJob):
             if n % 50 == 0:
                 self.progress(f"[{tr.label}] 已处理 {n}/{len(ids)}")
 
-    def _find_title(self, tv_id: int) -> Title | None:
+    def run_include(self, inc: Include, tr: TargetResult) -> None:
+        if inc.tmdb_id is None:
+            return
+        prefix = "tv" if inc.kind == "series" else "movie"
+        existing = self._find_title_ref(f"{prefix}/{inc.tmdb_id}")
+        reason = "经典手动收录（includes.yaml）"
+        if existing is not None:
+            tr.known += 1
+            if existing.tracking_status in (PENDING, UPCOMING):
+                set_tracking(
+                    self.s, existing, INCLUDED, reason=reason, actor="system", run_id=self.run_id
+                )
+                tr.updated += 1
+            return
+
+        brand = self._brand(inc.brand_code)
+        brand_default = brand.default_themes if brand else ()
+        self.progress(f"[经典回补] 拉取 {inc.title}（{prefix}/{inc.tmdb_id}）…")
+        if inc.kind == "series":
+            tv = self.tmdb.series(inc.tmdb_id)
+            sc = screen(tv, self.rules, self.names, brand_default=brand_default)
+            title = self._create_title(tv, sc, brand=brand, via="manual_include")
+            set_tracking(self.s, title, INCLUDED, reason=reason, actor="system", run_id=self.run_id)
+            self._apply_themes(title, sc)
+            self.s.flush()
+            self._sync_seasons(title, tv, per_episode=False, since_year=None, tr=tr)
+            tr.new.append(self._new_item(title, tv, sc))
+        else:
+            mv = self.tmdb.movie(inc.tmdb_id)
+            fake_tv = TmdbSeries(
+                tmdb_id=mv.tmdb_id,
+                name_en=mv.title_en,
+                name_zh=mv.title_zh,
+                original_name=mv.original_title,
+                original_language=mv.original_language,
+                first_air_date=mv.release_date,
+                overview_en=mv.overview_en,
+                overview_zh=mv.overview_zh,
+                companies=mv.companies,
+                genre_ids=mv.genre_ids,
+                keywords=mv.keywords,
+            )
+            sc = screen(fake_tv, self.rules, self.names, brand_default=brand_default)
+            title = self._create_movie_title(mv, sc, brand=brand, via="manual_include")
+            set_tracking(self.s, title, INCLUDED, reason=reason, actor="system", run_id=self.run_id)
+            self._apply_themes(title, sc)
+            self.s.flush()
+            tr.new.append(
+                NewItem(
+                    tmdb_id=mv.tmdb_id,
+                    external_id=f"TMDB movie/{mv.tmdb_id}",
+                    title=title.display_title,
+                    year=title.year,
+                    status=title.tracking_status,
+                    suggestion=sc.suggestion,
+                    reasons=sc.reasons,
+                )
+            )
+        self.commit()
+
+    def _find_title_ref(self, external_id: str) -> Title | None:
         ref = self.s.scalar(
             select(ExternalRef).where(
-                ExternalRef.source == "tmdb", ExternalRef.external_id == f"tv/{tv_id}"
+                ExternalRef.source == "tmdb", ExternalRef.external_id == external_id
             )
         )
         return self.s.get(Title, ref.entity_id) if ref else None
+
+    def _find_title(self, tv_id: int) -> Title | None:
+        return self._find_title_ref(f"tv/{tv_id}")
+
+    def _create_movie_title(self, mv: TmdbMovie, sc: Screening, *, brand, via: str) -> Title:
+        title = Title(
+            kind="film",
+            title_en=mv.title_en,
+            title_zh=mv.title_zh,
+            title_original=mv.original_title,
+            original_language=mv.original_language,
+            year=mv.release_date.year if mv.release_date else None,
+            release_date=mv.release_date,
+            overview_en=mv.overview_en,
+            overview_zh=mv.overview_zh,
+            runtime_min=mv.runtime_min,
+            brand=brand,
+            producers=[name for _id, name in mv.companies if name],
+            discovered_via=via,
+            tracking_status="",
+            library_status=MISSING,
+            poster_path=mv.poster_path,
+            backdrop_path=mv.backdrop_path,
+            zh_origin="tmdb" if (mv.title_zh or mv.overview_zh) else None,
+            screen_suggestion=sc.suggestion,
+            screen_reasons=sc.reasons,
+        )
+        self.s.add(title)
+        self.s.flush()
+        self._ref("title", title.id, f"movie/{mv.tmdb_id}", "tmdb")
+        if mv.imdb_id:
+            self._ref("title", title.id, mv.imdb_id, "imdb")
+        if mv.vote_count:
+            record_rating(self.s, "title", title.id, "tmdb", mv.vote_average, mv.vote_count)
+        return title
 
     def _brand(self, code: str | None) -> Brand | None:
         return self.s.scalar(select(Brand).where(Brand.code == code)) if code else None

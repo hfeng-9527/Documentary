@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import en_subtitle, poster, source_badge %}
 {% block title %}Jellyfin 对齐与未匹配处理 · 纪录片跟踪{% endblock %}
 {% block content %}
 <section class="slate-head">
@@ -9,7 +10,7 @@
   </p>
   <div class="stats" style="margin-top:.85rem;">
     <a href="/jellyfin/unmatched?show=unmatched" class="{% if show == 'unmatched' %}stat-warn{% endif %}"><b>{{ jf_counts.unmatched }}</b>待处理未匹配</a>
-    <a href="/jellyfin/unmatched?show=matched"><b>{{ jf_counts.matched }}</b>已匹配绑定</a>
+    <a href="/jellyfin/unmatched?show=matched"><b>{{ jf_counts.matched }}</b>已匹配记录</a>
     <a href="/jellyfin/unmatched?show=ignored"><b>{{ jf_counts.ignored }}</b>已忽略</a>
     <a href="/to-download"><b>{{ jf_counts.total_present }}</b>Jellyfin 扫描总数</a>
   </div>
@@ -25,6 +26,7 @@
       {% if st %}
         · 命中作品 {{ st.get("matched_titles", 0) }} / 季 {{ st.get("matched_seasons", 0) }} / 集 {{ st.get("matched_episodes", 0) }}
         · 自动收录 {{ st.get("promoted_included", 0) }} · 新增已入库 {{ st.get("library_marked_have", 0) }}
+        {% if st.get("partial_seasons", 0) %}· 残缺季 {{ st.get("partial_seasons", 0) }}{% endif %}
         · 中文对齐 {{ st.get("zh_titles_updated", 0) + st.get("zh_episodes_updated", 0) }}
       {% endif %}
     </span>
@@ -41,11 +43,100 @@
 </section>
 {% endif %}
 
-{% if not entries %}
+{% if show == 'matched' %}
+  <form class="card jf-filter-bar" method="get" action="/jellyfin/unmatched">
+    <input type="hidden" name="show" value="matched">
+    <input type="search" name="q" value="{{ jf_q }}" placeholder="按片名筛选已匹配作品…" aria-label="筛选已匹配作品">
+    <button type="submit" class="btn-sm">筛选</button>
+    {% if jf_q %}<a class="chip chip-reset" href="/jellyfin/unmatched?show=matched">清除</a>{% endif %}
+    <span class="muted" style="margin-left:auto;">共 <b>{{ jf_total_groups }}</b> 部作品（{{ jf_counts.matched }} 条季/集记录）{% if jf_pages > 1 %} · 第 {{ jf_page }}/{{ jf_pages }} 页{% endif %}</span>
+  </form>
+
+  {% if not matched_groups %}
+    <p class="empty">没有符合条件的已匹配记录。</p>
+  {% else %}
+    <div class="jf-list">
+    {% for grp in matched_groups %}{% set t = grp.title %}{% set tit = grp.title_item %}
+      <article class="card jf-group-card">
+        <div class="jf-group-row">
+          {% if t %}
+            <a class="cover-link" href="/title/{{ t.id }}">{{ poster(t, "poster small") }}</a>
+          {% endif %}
+          <div class="body">
+            <div class="jf-card-head">
+              <div>
+                {% if t %}
+                  <a href="/title/{{ t.id }}"><strong>{{ t.display_title }}</strong></a>
+                  {{ en_subtitle(t.title_zh, t.title_en) }}
+                  {% if t.year %}<span class="muted">（{{ t.year }}）</span>{% endif %}
+                {% elif tit %}
+                  <strong>{{ tit.name }}</strong>
+                {% endif %}
+              </div>
+              <div class="jf-meta">
+                {% if t %}{{ source_badge(t) }}{% endif %}
+                {% if tit and tit.match_method %}<span class="tag t-included">{{ MATCH_METHOD_ZH.get(tit.match_method, tit.match_method) }}</span>{% endif %}
+                {% if grp.seasons %}<span class="tag">{{ grp.seasons|length }} 季</span>{% endif %}
+                {% if grp.episodes %}<span class="tag t-included">{{ grp.episodes|length }} 集命中</span>{% endif %}
+              </div>
+            </div>
+            {% if tit and tit.path %}
+              <p class="jf-path muted" title="{{ tit.path }}">路径：<code>{{ tit.path }}</code></p>
+            {% endif %}
+            {% if grp.seasons or grp.episodes %}
+              <details class="jf-children">
+                <summary>查看已对齐明细（{{ grp.seasons|length }} 季 / {{ grp.episodes|length }} 集）</summary>
+                <ul>
+                  {% for s_entry in grp.seasons %}
+                    <li>
+                      <span class="tag">Season</span>
+                      {% if s_entry.target_season %}
+                        <a href="/title/{{ t.id }}?season={{ s_entry.target_season.season_number }}#library">第 {{ s_entry.target_season.season_number }} 季</a>
+                      {% else %}{{ s_entry.item.name }}{% endif %}
+                      <span class="muted">· {{ MATCH_METHOD_ZH.get(s_entry.item.match_method, s_entry.item.match_method or '自动') }}</span>
+                    </li>
+                  {% endfor %}
+                  {% for e_entry in grp.episodes %}
+                    <li>
+                      <span class="tag">Episode</span>
+                      {% if e_entry.target_episode %}
+                        <a href="/episode/{{ e_entry.target_episode.id }}">S{{ "%02d"|format(e_entry.target_season.season_number) }}E{{ "%02d"|format(e_entry.target_episode.episode_number) }} {{ e_entry.target_episode.display_name }}</a>
+                      {% else %}{{ e_entry.item.name }}{% endif %}
+                      <span class="muted">· {{ MATCH_METHOD_ZH.get(e_entry.item.match_method, e_entry.item.match_method or '自动') }}</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </details>
+            {% endif %}
+            {% if grp.manual_items %}
+              <div class="jf-actions" style="margin-top:.5rem;padding-top:.5rem;">
+                {% for mit in grp.manual_items %}
+                <form class="inline-form" method="post" action="/jellyfin/item/{{ mit.id }}/unbind"
+                      hx-post="/jellyfin/item/{{ mit.id }}/unbind" hx-target="closest .jf-group-card" hx-swap="outerHTML">
+                  <button type="submit" class="btn-sm">解除手工绑定（{{ mit.name }}）</button>
+                </form>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      </article>
+    {% endfor %}
+    </div>
+
+    {% if jf_pages > 1 %}
+    <nav class="pager">
+      {% if jf_page > 1 %}<a href="/jellyfin/unmatched?show=matched&page={{ jf_page - 1 }}{% if jf_q %}&q={{ jf_q|urlencode }}{% endif %}">上一页</a>{% endif %}
+      <span class="muted">第 {{ jf_page }} / {{ jf_pages }} 页</span>
+      {% if jf_page < jf_pages %}<a href="/jellyfin/unmatched?show=matched&page={{ jf_page + 1 }}{% if jf_q %}&q={{ jf_q|urlencode }}{% endif %}">下一页</a>{% endif %}
+    </nav>
+    {% endif %}
+  {% endif %}
+
+{% elif not entries %}
   <p class="empty">
     {% if show == 'unmatched' %}太好了！当前没有无编号的未匹配条目需要处理。
-    {% elif show == 'ignored' %}当前没有已忽略的条目。
-    {% else %}当前还没有已匹配的 Jellyfin 条目。{% endif %}
+    {% else %}当前没有已忽略的条目。{% endif %}
   </p>
 {% else %}
   <div class="jf-list">
@@ -118,29 +209,6 @@
                 hx-post="/jellyfin/item/{{ it.id }}/unignore" hx-target="#jf-item-{{ it.id }}" hx-swap="outerHTML">
             <button type="submit" class="btn-sm">取消忽略，放回待处理</button>
           </form>
-        </div>
-
-      {% else %}
-        <div class="jf-actions">
-          <div class="muted">
-            已对应：
-            {% if entry.target_episode %}
-              <a href="/title/{{ entry.target_title.id }}">{{ entry.target_title.display_title }}</a>
-              · <a href="/episode/{{ entry.target_episode.id }}">S{{ "%02d"|format(entry.target_season.season_number) }}E{{ "%02d"|format(entry.target_episode.episode_number) }} {{ entry.target_episode.display_name }}</a>
-            {% elif entry.target_season %}
-              <a href="/title/{{ entry.target_title.id }}?season={{ entry.target_season.season_number }}#library">{{ entry.target_title.display_title }} · 第 {{ entry.target_season.season_number }} 季</a>
-            {% elif entry.target_title %}
-              <a href="/title/{{ entry.target_title.id }}">{{ entry.target_title.display_title }}</a>
-            {% else %}
-              <code>{{ it.entity_type }}#{{ it.entity_id }}</code>
-            {% endif %}
-          </div>
-          {% if it.match_method == 'manual' %}
-          <form class="inline-form" method="post" action="/jellyfin/item/{{ it.id }}/unbind"
-                hx-post="/jellyfin/item/{{ it.id }}/unbind" hx-target="#jf-item-{{ it.id }}" hx-swap="outerHTML">
-            <button type="submit" class="btn-sm">解除手工绑定</button>
-          </form>
-          {% endif %}
         </div>
       {% endif %}
     </article>

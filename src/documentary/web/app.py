@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 
 import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
@@ -87,6 +87,28 @@ def _views_zh(n: int | None) -> str:
     return f"{n:,} 播放"
 
 
+def _votes_zh(n: int | None) -> str:
+    if n is None:
+        return ""
+    if n >= 10_000:
+        return f"{n / 10_000:.1f}万"
+    return f"{n:,}"
+
+
+def _has_en_in_zh(zh: str | None, en: str | None) -> bool:
+    """若中文标题已内嵌英文原名（如 `银行卡 (Bank Card)`），不再重复显示英文副标题。"""
+    if not zh or not en:
+        return False
+    return en.strip().lower() in zh.lower()
+
+
+def _download_query(t: Title) -> str:
+    """生成适合下载搜片的英文关键词（如 `Planet Earth II 2016 1080p`）。"""
+    base = (t.title_en or t.display_title or "").strip()
+    parts = [p for p in (base, str(t.year) if t.year else "", "1080p") if p]
+    return " ".join(parts)
+
+
 def _duration_zh(sec: int | None) -> str:
     if not sec:
         return ""
@@ -108,9 +130,12 @@ def create_app(
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["localtime"] = _localtime
     templates.env.filters["views_zh"] = _views_zh
+    templates.env.filters["votes_zh"] = _votes_zh
     templates.env.filters["duration_zh"] = _duration_zh
     templates.env.globals.update(
         version=__version__,
+        has_en_in_zh=_has_en_in_zh,
+        download_query=_download_query,
         STATUS_ZH=STATUS_ZH,
         TRIGGER_ZH=TRIGGER_ZH,
         TRACKING_ZH=TRACKING_ZH,
@@ -177,13 +202,19 @@ def create_app(
     def index(request: Request):
         check = check_config(settings.config_dir)
         dbs = db_status(settings)
-        runs, counts, last_discover, last_jellyfin, jf_unmatched, sources = (
+        runs, counts, last_discover, last_jellyfin, last_imdb, jf_unmatched, sources = (
             [],
             {},
             None,
             None,
+            None,
             0,
-            {"brands": [], "series": [], "channels": []},
+            {
+                "brands": [],
+                "other_tv": {"films": 0, "cross_brand": 0},
+                "series": [],
+                "channels": [],
+            },
         )
         if dbs.up_to_date:
             runs = recent_runs(engine)
@@ -196,6 +227,9 @@ def create_app(
                 )
                 last_jellyfin = s.scalar(
                     select(Run).where(Run.task == "sync-jellyfin").order_by(Run.id.desc()).limit(1)
+                )
+                last_imdb = s.scalar(
+                    select(Run).where(Run.task == "sync-imdb").order_by(Run.id.desc()).limit(1)
                 )
         return render(
             request,
@@ -210,6 +244,7 @@ def create_app(
             sources=sources,
             last_discover=last_discover,
             last_jellyfin=last_jellyfin,
+            last_imdb=last_imdb,
             jf_unmatched=jf_unmatched,
         )
 
@@ -315,15 +350,31 @@ def create_app(
         mode: Annotated[str, Form()],
         brand_id: Annotated[str, Form()] = "",
         channel_id: Annotated[str, Form()] = "",
+        suggestion: Annotated[str, Form()] = "",
+        theme: Annotated[str, Form()] = "",
+        year_from: Annotated[str, Form()] = "",
+        q: Annotated[str, Form()] = "",
     ):
         if mode not in ("all", "suggested", "exclude_suggested"):
             raise HTTPException(400, "mode 只能是 all、suggested 或 exclude_suggested")
-        actions.apply_group(
-            s,
-            int(brand_id) if brand_id else None,
-            mode,
-            channel_id=int(channel_id) if channel_id else None,
+        bid = int(brand_id) if brand_id else None
+        cid = int(channel_id) if channel_id else None
+        yf = int(year_from) if year_from.isdigit() else None
+        has_sub_filter = bool(suggestion or theme or yf or q.strip())
+        title_ids = (
+            queries.review_group_title_ids(
+                s,
+                brand_id=bid,
+                channel_id=cid,
+                suggestion=suggestion,
+                theme=theme,
+                year_from=yf,
+                q_text=q,
+            )
+            if has_sub_filter
+            else None
         )
+        actions.apply_group(s, bid, mode, channel_id=cid, title_ids=title_ids)
         s.commit()
         return back(request, "/review")
 
@@ -336,6 +387,7 @@ def create_app(
         theme: str = "",
         kind: str = "",
         series_only: str = "",
+        compact: str = "",
         year_from: Annotated[str, Query()] = "",
         year_to: Annotated[str, Query()] = "",
         library: str = "",
@@ -352,6 +404,7 @@ def create_app(
             theme=theme,
             kind=kind if kind in queries.KINDS else "",
             series_only=series_only in ("1", "true", "on"),
+            compact=compact in ("1", "true", "on"),
             year_from=int(year_from) if year_from.isdigit() else None,
             year_to=int(year_to) if year_to.isdigit() else None,
             library=library if library in queries.LIBRARY_FILTERS else "",
@@ -402,6 +455,7 @@ def create_app(
         theme: str = "",
         kind: str = "",
         series_only: str = "",
+        compact: str = "",
         year_from: Annotated[str, Query()] = "",
         year_to: Annotated[str, Query()] = "",
         library: str = "",
@@ -416,6 +470,7 @@ def create_app(
             theme=theme,
             kind=kind,
             series_only=series_only,
+            compact=compact,
             year_from=year_from,
             year_to=year_to,
             library=library,
@@ -428,13 +483,33 @@ def create_app(
 
     @app.get("/search", response_class=HTMLResponse)
     def search(request: Request, s: DB, q: str = ""):
-        return render(request, "search.html", s=s, q=q, results=queries.search(s, q))
+        results = queries.search(s, q)
+        ep_results = queries.search_episodes(s, q) if q.strip() else []
+        libs = library_summaries(s, results) if results else {}
+        ratings = queries.best_ratings(s, [t.id for t in results]) if results else {}
+        missing_cover = [
+            t.id for t in results if t.kind != "video" and not t.poster_path and not t.backdrop_path
+        ]
+        stills = queries._first_episode_stills(s, missing_cover) if missing_cover else {}
+        return render(
+            request,
+            "search.html",
+            s=s,
+            q=q,
+            results=results,
+            ep_results=ep_results,
+            libs=libs,
+            ratings=ratings,
+            stills=stills,
+        )
 
     # ---------- Jellyfin 未匹配与绑定管理 ----------
 
     @app.get("/jellyfin/unmatched", response_class=HTMLResponse)
-    def jellyfin_unmatched(request: Request, s: DB, show: str = "unmatched"):
-        data = queries.jellyfin_unmatched_page(s, show=show)
+    def jellyfin_unmatched(
+        request: Request, s: DB, show: str = "unmatched", q: str = "", page: int = 1
+    ):
+        data = queries.jellyfin_unmatched_page(s, show=show, q=q, page=page)
         return render(
             request,
             "jellyfin_unmatched.html",
@@ -442,6 +517,11 @@ def create_app(
             jf_unmatched_badge=data["counts"]["unmatched"],
             show=data["show"],
             entries=data["entries"],
+            matched_groups=data["matched_groups"],
+            jf_q=data["q"],
+            jf_page=data["page"],
+            jf_pages=data["pages"],
+            jf_total_groups=data["total_groups"],
             last_sync=data["last_sync"],
             jf_counts=data["counts"],
         )
@@ -517,17 +597,22 @@ def create_app(
 
     # ---------- 单集详情抽屉、独立详情页与单集中文编辑 ----------
 
-    def _render_episode_drawer(request: Request, s: Session, episode_id: int) -> HTMLResponse:
+    def _render_episode_drawer(
+        request: Request, s: Session, episode_id: int, *, mutated: bool = False
+    ) -> HTMLResponse:
         detail = queries.episode_detail(s, episode_id)
         if detail is None:
             _404()
-        return render(
+        resp = render(
             request,
             "_episode_drawer.html",
             s=s,
             themes=queries.all_themes(s),
             **detail,
         )
+        if mutated:
+            resp.headers["HX-Trigger"] = "doc-drawer-mutated"
+        return resp
 
     @app.get("/episode/{episode_id}/drawer", response_class=HTMLResponse)
     def episode_drawer(request: Request, s: DB, episode_id: int):
@@ -560,7 +645,7 @@ def create_app(
         s.commit()
         if is_htmx(request) and scope == "drawer":
             s.expire_all()
-            return _render_episode_drawer(request, s, episode_id)
+            return _render_episode_drawer(request, s, episode_id, mutated=True)
         return RedirectResponse(f"/episode/{episode_id}", status_code=303)
 
     # ---------- 侧滑快速预览抽屉 ----------
@@ -634,11 +719,18 @@ def create_app(
             year_from=int(r_year) if r_year.isdigit() else None,
             q_text=r_q,
         )
+        fallback_still = None
+        if not title.poster_path and not title.backdrop_path and title.kind != "video":
+            fallback_still = next(
+                (ep.still_path for se in title.seasons for ep in se.episodes if ep.still_path),
+                None,
+            )
         return render(
             request,
             "detail.html",
             s=s,
             t=title,
+            fallback_still=fallback_still,
             refs=_refs(s, title),
             ratings=queries.ratings_for(s, title),
             history=queries.history(s, title),
@@ -752,7 +844,7 @@ def create_app(
             title = _get_title(s, title_id)
             if scope == "drawer":
                 lib = library_summaries(s, [title])[title.id]
-                return render(
+                resp = render(
                     request,
                     "_drawer.html",
                     s=s,
@@ -763,6 +855,8 @@ def create_app(
                     themes=queries.all_themes(s),
                     seasons_desc=list(reversed(title.seasons)),
                 )
+                resp.headers["HX-Trigger"] = "doc-drawer-mutated"
+                return resp
             all_th = queries.all_themes(s)
             nxt = queries.next_pending_id(
                 s,
@@ -903,7 +997,7 @@ def create_app(
             s.commit()
             if is_htmx(request):
                 s.expire_all()
-                return _render_episode_drawer(request, s, episode_id)
+                return _render_episode_drawer(request, s, episode_id, mutated=True)
             return RedirectResponse(f"/episode/{episode_id}", status_code=303)
         if scope == "episode_page":
             s.commit()
@@ -986,7 +1080,7 @@ def create_app(
             s.commit()
             if is_htmx(request):
                 s.expire_all()
-                return _render_episode_drawer(request, s, int(episode_id))
+                return _render_episode_drawer(request, s, int(episode_id), mutated=True)
             return RedirectResponse(f"/episode/{int(episode_id)}", status_code=303)
         if scope == "episode_page" and episode_id.isdigit():
             s.commit()
@@ -1082,7 +1176,7 @@ def create_app(
             s.commit()
             if is_htmx(request):
                 s.expire_all()
-                return _render_episode_drawer(request, s, episode_id)
+                return _render_episode_drawer(request, s, episode_id, mutated=True)
             return RedirectResponse(f"/episode/{episode_id}", status_code=303)
         if scope == "episode_page":
             s.commit()
@@ -1125,7 +1219,7 @@ def create_app(
                 return _library_fragment(request, s, title, None)
             if scope == "drawer":
                 lib = library_summaries(s, [title])[title.id]
-                return render(
+                resp = render(
                     request,
                     "_drawer.html",
                     s=s,
@@ -1136,6 +1230,8 @@ def create_app(
                     themes=queries.all_themes(s),
                     seasons_desc=list(reversed(title.seasons)),
                 )
+                resp.headers["HX-Trigger"] = "doc-drawer-mutated"
+                return resp
             lib = library_summaries(s, [title])[title.id]
             return render(request, "_row_library.html", s=s, t=title, lib=lib)
         return back(request)
@@ -1186,6 +1282,12 @@ def _refs(s: Session, title: Title) -> dict[str, str]:
             links["IMDb"] = f"https://www.imdb.com/title/{r.external_id}/"
         elif r.source == "youtube":
             links["YouTube 观看"] = f"https://www.youtube.com/watch?v={r.external_id}"
+    if title.kind != "video":
+        q_text = (title.title_zh or title.title_en or title.title_original or "").strip()
+        if q_text:
+            links["豆瓣"] = (
+                f"https://search.douban.com/movie/subject_search?search_text={quote_plus(q_text)}"
+            )
     return links
 
 
@@ -1238,6 +1340,7 @@ def _library_ctx(
         "view": view,
     }
     if title.per_episode:
+        resolved_themes = all_th if all_th is not None else queries.all_themes(s)
         ctx.update(
             queries.episode_theme_context(
                 title,
@@ -1246,7 +1349,8 @@ def _library_ctx(
                 ep_lib=ep_lib,
                 ep_q=ep_q,
                 ep_page=ep_page,
+                all_themes_list=resolved_themes,
             )
         )
-        ctx["ep_all_themes"] = all_th if all_th is not None else queries.all_themes(s)
+        ctx["ep_all_themes"] = resolved_themes
     return ctx

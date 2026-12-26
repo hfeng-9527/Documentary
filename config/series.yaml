@@ -23,24 +23,26 @@ series:
   - {key: inside-the-factory, name: Inside the Factory, tmdb_tv_id: 72793, brand_code: UK-1, themes: [engineering.manufacturing], per_episode: true, since_year: 2010, enabled: true, pilot: true}
   - {key: how-its-made, name: How It's Made, tmdb_tv_id: 1749, brand_code: null, themes: [engineering.manufacturing], per_episode: true, since_year: 2010, enabled: true, pilot: false}
 
+  # —— v0.3.3 补齐 2010 前开播的老牌工程续播系列（编号均已在 TMDB 实测核对）——
+  - {key: megafactories, name: Megafactories / Ultimate Factories, tmdb_tv_id: 5347, brand_code: US-5, themes: [engineering.manufacturing], per_episode: false, since_year: 2006, enabled: true, pilot: false}
+  - {key: megastructures, name: Megastructures, tmdb_tv_id: 4199, brand_code: US-5, themes: [engineering.megaprojects], per_episode: false, since_year: 2004, enabled: true, pilot: false}
+  - {key: engineering-connections, name: Engineering Connections, tmdb_tv_id: 7905, brand_code: US-5, themes: [engineering], per_episode: false, since_year: 2008, enabled: true, pilot: false}
+  - {key: air-crash-investigation, name: Air Crash Investigation / Mayday, tmdb_tv_id: 90, brand_code: US-5, themes: [engineering.accidents, engineering.transport], per_episode: true, since_year: 2010, enabled: true, pilot: false}
+
   # —— 扩展池（暂不启用，阶段 4 稳定后按需填编号开启）——
   - {key: sky-at-night, name: The Sky at Night, tmdb_tv_id: null, brand_code: UK-1, themes: [science.space], per_episode: true, since_year: 2010, enabled: false, pilot: false}
   - {key: how-the-universe-works, name: How the Universe Works, tmdb_tv_id: null, brand_code: US-6, themes: [science.space], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: through-the-wormhole, name: Through the Wormhole, tmdb_tv_id: null, brand_code: US-6, themes: [science.physics], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: nature-of-things, name: The Nature of Things, tmdb_tv_id: null, brand_code: OT-1, themes: [science], per_episode: true, since_year: 2010, enabled: false, pilot: false}
   - {key: catalyst, name: Catalyst, tmdb_tv_id: null, brand_code: OT-2, themes: [science], per_episode: true, since_year: 2010, enabled: false, pilot: false}
-  - {key: megafactories, name: Megafactories / Ultimate Factories, tmdb_tv_id: null, brand_code: US-5, themes: [engineering.manufacturing], per_episode: false, since_year: 2010, enabled: false, pilot: false}
-  - {key: megastructures, name: Megastructures, tmdb_tv_id: null, brand_code: US-5, themes: [engineering.megaprojects], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: impossible-engineering, name: Impossible Engineering, tmdb_tv_id: null, brand_code: US-6, themes: [engineering.megaprojects], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: modern-marvels, name: Modern Marvels, tmdb_tv_id: null, brand_code: US-7, themes: [engineering], per_episode: true, since_year: 2010, enabled: false, pilot: false}
-  - {key: engineering-connections, name: Engineering Connections, tmdb_tv_id: null, brand_code: US-5, themes: [engineering], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: extreme-engineering, name: Extreme Engineering, tmdb_tv_id: null, brand_code: US-6, themes: [engineering.megaprojects], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: abandoned-engineering, name: Abandoned Engineering, tmdb_tv_id: null, brand_code: null, themes: [engineering, history.modern], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: super-engineering-cn, name: 超级工程, tmdb_tv_id: null, brand_code: ASIA-1, themes: [engineering.megaprojects], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: mighty-ships, name: Mighty Ships, tmdb_tv_id: null, brand_code: null, themes: [engineering.transport], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: mighty-planes, name: Mighty Planes, tmdb_tv_id: null, brand_code: null, themes: [engineering.transport], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: great-british-railway-journeys, name: Great British Railway Journeys, tmdb_tv_id: null, brand_code: UK-1, themes: [engineering.transport, humanities.local], per_episode: true, since_year: 2010, enabled: false, pilot: false}
-  - {key: air-crash-investigation, name: Air Crash Investigation / Mayday, tmdb_tv_id: null, brand_code: US-5, themes: [engineering.accidents, engineering.transport], per_episode: true, since_year: 2010, enabled: false, pilot: false}
   - {key: seconds-from-disaster, name: Seconds from Disaster, tmdb_tv_id: null, brand_code: US-5, themes: [engineering.accidents], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: worlds-most-extraordinary-homes, name: The World's Most Extraordinary Homes, tmdb_tv_id: null, brand_code: UK-1, themes: [humanities.architecture], per_episode: false, since_year: 2010, enabled: false, pilot: false}
   - {key: american-experience, name: American Experience, tmdb_tv_id: null, brand_code: US-2, themes: [history], per_episode: true, since_year: 2010, enabled: false, pilot: false}

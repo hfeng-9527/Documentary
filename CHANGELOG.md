@@ -2,6 +2,31 @@
 
 每个版本写：新增了什么、修了什么、需要你手动做的事。
 
+## v0.3.3 — 体验与数据质量全面精修：IMDb 离线评分、BBC 合并扩容、经典回补与界面优化
+
+**新增**
+- **IMDb 官方离线评分同步（`sources/imdb.py`、`pipeline/imdb.py`、`doc sync-imdb`）**：流式读取官方免费 `title.ratings.tsv.gz`（支持 `--from-file` 与 `--dry-run`），按本库已有 `imdb_id` 精确写入 `rating(source="imdb")`，零 API Key、零反爬、低内存占用
+- **贝叶斯加权高分排序 + 豆瓣一键搜索直达**：列表/待下载/审核页 `sort=rating` 优先采用 IMDb 评分并按票数加权，彻底解决 1 票 10 分冷门片霸屏问题；非 YouTube 作品详情页与预览抽屉自动附带 `豆瓣 ↗` 搜索链接
+- **经典回补与片源补齐（`doc sync-includes`、`doc discover --full`）**：
+  - `config/brands.yaml` 将 `BBC One (4)` 并入 `UK-1` 并统一显示为 **`BBC`**，`UK-2` 简称为 **`BBC Earth`**；`doc discover --full` 支持忽略检查点从起始年份全量回扫
+  - 填齐 `config/includes.yaml` 13 部 2010 年前经典 TMDB 编号并实现 `doc sync-includes` 幂等导入
+  - `config/series.yaml` 启用 4 部 2010 年前开播的老牌工程续播剧（《超级工厂》《伟大工程巡礼》《工程大关联》《空中浩劫》）
+- **交互与检索增强**：
+  - 全局搜索 `/search` 新增**单集搜索**（作品/单集分栏），作品结果卡片补齐评分、片源状态与快捷操作
+  - `/titles` 来源栏补齐「纪录长片（`kind=film`）」与「跨品牌（`brand=none`）」，状态计数联动当前筛选，年份过滤按系列播出跨度匹配
+  - `/to-download` 新增「排除长青」过滤与「复制搜片词」快捷按钮
+  - `/jellyfin/unmatched?show=matched` 升级为**按作品分组折叠 + 关键词筛选 + 分页**
+
+**修复与优化**
+- **修复普通剧“半残季”误标已入库**：当 TMDB 已知季总集数且 Jellyfin 仅入库部分分集时不再自动标整季 `have`（已由 Jellyfin 误标的自动回退，人工标 `have` 永不回退），卡片与详情页明确标出 `部分入库（如 S01 仅 3/6 集）` 并留在 `/to-download`
+- **抽屉状态同步与独立单集页清爽化**：抽屉内修改后通过 `HX-Trigger: doc-drawer-mutated` 在关抽屉时自动保留滚动位置刷新底页；抽屉顶栏动态区分「作品快速预览 / 单集详情」；独立单集页默认折叠中文编辑表单
+- **筛选栏瘦身与长青二级主题**：收紧吸顶 `.rail` 高度并在手机端提供折叠开关；长青栏目详情页题材区升级为「6 大类 → 展开子类」二级结构
+- **审核页批量作用域安全**：有筛选条件时 `/review-group` 仅作用于当前筛选子集并在全部批量按钮上标明准确条数
+- **视觉与准确度细节**：修复首页 `已收录` 链接跳转、补齐首页长片/跨品牌入口、消除中英标题叠写（如 `银行卡 (Bank Card)`）、清理 `rules.yaml` 高歧义误标词、修复移动端首页 `.source-list` 横向溢出与表格横向滚动容器、优化无海报作品借用单集剧照兜底
+
+**需要你做的**
+- ARM-2 升级前冷备并保留 `v0.3.2` 回滚镜像，启动 `v0.3.3` 后依次运行 `doc sync-imdb`、`doc sync-includes`、`doc discover --source tmdb --brand UK-1 --full`、`doc discover --source tmdb`（拉取新启用的 4 部工程剧）与 `doc sync-jellyfin`
+
 ## v0.3.2 — 增强：支持从 Jellyfin 已有纪录长片与跨品牌剧集反向 TMDB 建档入库
 
 **新增**

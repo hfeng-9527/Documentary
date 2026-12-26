@@ -31,7 +31,7 @@
 
   <div class="ep-detail-body">
     <h1>{{ ep.display_name }}</h1>
-    {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}
+    {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en and not has_en_in_zh(ep.name_zh, ep.name_en) %}
       <p class="en-sub-block">{{ ep.name_en }}</p>
     {% endif %}
     <div class="meta">
@@ -112,7 +112,7 @@
   </div>
 
   <div class="decision-tools">
-    <details class="inline-tool" open>
+    <details class="inline-tool">
       <summary>编辑本集中文名 / 简介</summary>
       <form class="zh-edit-form" method="post" action="/episode/{{ ep.id }}/zh">
         <input type="hidden" name="scope" value="episode_page">

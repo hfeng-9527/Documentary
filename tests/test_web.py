@@ -92,19 +92,16 @@ def _status(engine, tv_id) -> str:
 def test_index_counts(app):
     client, _ = app
     r = client.get("/")
-    assert "待审核" in r.text and "新增 14 条" in r.text
-    # UK-2 3 待审（+1 待播）+ UK-1 1 待审 + US-5 5 待审 = 待审核 9；4 个重点栏目已收录
-    assert "<b>9</b>待审核" in r.text and "<b>4</b>已收录" in r.text and "<b>1</b>待播" in r.text
+    assert "待审核" in r.text and "新增 18 条" in r.text
+    # UK-2 3 待审（+1 待播）+ UK-1 1 待审 + US-5 5 待审 = 待审核 9；8 个重点栏目已收录
+    assert "<b>9</b>待审核" in r.text and "<b>8</b>已收录" in r.text and "<b>1</b>待播" in r.text
 
 
 def test_review_page_groups_by_brand(app):
     client, _ = app
     r = client.get("/review")
-    assert (
-        "UK-2 BBC Natural History Unit / BBC Earth" in r.text
-        and "US-5 National Geographic" in r.text
-    )
-    assert "UK-1 BBC Two / Four" in r.text
+    assert "UK-2 BBC Earth" in r.text and "US-5 National Geographic" in r.text
+    assert "UK-1 BBC" in r.text
     assert "疑似真实犯罪" in r.text and "非中英原产" in r.text and "未判断出主题" in r.text
     assert "地球脉动 第二季" in r.text
     assert "Frozen Frontier" not in r.text  # 待播的不进审核

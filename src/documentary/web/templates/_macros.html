@@ -10,7 +10,7 @@
   {%- endif -%}
 {%- endmacro %}
 
-{% macro poster(t, cls="poster", fallback_season_poster=None, large=False) -%}
+{% macro poster(t, cls="poster", fallback_season_poster=None, large=False, fallback_still=None) -%}
   {% set pbase = POSTER_LARGE_BASE if large else POSTER_BASE %}
   {% if t.kind == "video" and t.youtube_video and t.youtube_video.thumbnail_url %}
     <img class="{{ cls }} thumb-video" src="{{ t.youtube_video.thumbnail_url }}" alt="" loading="lazy">
@@ -20,6 +20,8 @@
     <img class="{{ cls }}" src="{{ pbase }}{{ fallback_season_poster }}" alt="" loading="lazy">
   {% elif t.backdrop_path %}
     <img class="{{ cls }} poster-backdrop" src="{{ STILL_BASE }}{{ t.backdrop_path }}" alt="" loading="lazy">
+  {% elif fallback_still %}
+    <img class="{{ cls }} poster-backdrop" src="{{ STILL_BASE }}{{ fallback_still }}" alt="" loading="lazy">
   {% else %}
     <div class="{{ cls }} typo-cover {{ _cover_tone(t) }}{% if t.kind == 'video' %} thumb-video{% endif %}">
       <span class="typo-yr">{{ t.year or "" }}</span>
@@ -85,9 +87,20 @@
 
 {% macro rating(r, yt=None) -%}
   {% if r and r[0] %}
-    <span class="rating">TMDB {{ "%.1f"|format(r[0]) }}<small>（{{ r[1] }} 人）</small></span>
+    {% set src = (r[2] if r|length >= 3 else 'tmdb') %}
+    <span class="rating{% if src == 'imdb' %} rating-imdb{% endif %}">{{ "IMDb" if src == "imdb" else "TMDB" }} {{ "%.1f"|format(r[0]) }}<small>（{{ r[1]|votes_zh if r[1] else "0" }}）</small></span>
   {% elif yt and yt.view_count is not none %}
     <span class="rating">{{ yt.view_count|views_zh }}</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro en_subtitle(zh, en, cls="en-sub") -%}
+  {% if zh and en and zh != en and not has_en_in_zh(zh, en) %}<span class="{{ cls }}">{{ en }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro copy_btn(t) -%}
+  {% if t.kind != "video" %}
+    <button type="button" class="btn-sm btn-ghost copy-btn" data-copy="{{ download_query(t) }}" onclick="copySearchTerm(this)" title="复制英文搜片词：{{ download_query(t) }}">复制搜片词</button>
   {% endif %}
 {%- endmacro %}
 
