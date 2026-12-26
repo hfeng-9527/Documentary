@@ -1,11 +1,12 @@
-"""网页用的查询：多维筛选、排序、搜索、审核过滤、长青栏目单集按主题分组、统计。
+"""网页用的查询：频道分流、多维筛选、排序、搜索、审核队列、连审定位、长青栏目去重分页、统计。
 
-网页只读写数据库，不调外部接口。
+网页只读写数据库，不调外部接口（按需单季分集拉取由路由显式调用 pipeline 完成）。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from urllib.parse import urlencode
 
 from sqlalchemy import case, func, or_, select, text
@@ -15,6 +16,7 @@ from documentary.core.models import (
     Brand,
     Channel,
     Episode,
+    EpisodeTheme,
     Rating,
     Season,
     SeriesWatch,
@@ -36,8 +38,11 @@ from documentary.pipeline.states import (
 )
 
 PAGE_SIZE = 50
+EP_PAGE_SIZE = 30
 ALL_STATUS = "all"
+TABS = {"tv": "电视纪录片", "youtube": "YouTube 科普", "all": "全部形态"}
 SORTS = {"year": "最新在前", "rating": "评分 / 播放量", "title": "标题"}
+REVIEW_SORTS = {"group": "按来源分组", "rating": "高分优先", "year": "最新优先"}
 KINDS = {"series": "电视系列", "film": "长片", "video": "YouTube"}
 LIBRARY_FILTERS = {
     "missing": "未入库",
@@ -55,6 +60,7 @@ YEAR_PRESETS = [2010, 2014, 2018, 2020, 2022, 2024]
 
 @dataclass
 class Filters:
+    tab: str = ""  # tv / youtube / all / ""（按默认规则自动推断）
     brand: str = ""
     channel: str = ""
     theme: str = ""
@@ -67,6 +73,19 @@ class Filters:
     sort: str = "year"
     q: str = ""
     page: int = 1
+
+    @property
+    def effective_tab(self) -> str:
+        """未显式传 tab 时自动分流：默认 /titles 聚焦电视，选频道切 YouTube，status=all 全形态。"""
+        if self.tab in TABS:
+            return self.tab
+        if self.channel or self.kind == "video":
+            return "youtube"
+        if self.brand or self.series_only or self.kind in ("series", "film"):
+            return "tv"
+        if self.status == ALL_STATUS:
+            return "all"
+        return "tv"
 
     def query_string(self, **override) -> str:
         d = {**self.__dict__, **override}
@@ -101,6 +120,10 @@ class Row:
     library: LibrarySummary
     rating: tuple[float | None, int | None] | None = None
     season_count: int = 0
+    episode_total: int = 0
+    year_span: str = ""
+    latest_date: date | None = None
+    fallback_poster: str | None = None
     themes: list[str] = field(default_factory=list)
 
 
@@ -110,9 +133,65 @@ class Page:
     total: int
     page: int
     pages: int
+    status_counts: dict[str, int] = field(default_factory=dict)
 
 
-def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
+def _apply_tab_cond(q, tab: str):
+    if tab == "tv":
+        return q.where(Title.kind != "video")
+    if tab == "youtube":
+        return q.where(Title.kind == "video")
+    return q
+
+
+def _latest_air_date(t: Title) -> date | None:
+    """系列作品取所有季里最新的播出日期，避免 1964/1974 年开播的长青栏目在“最新在前”排序里沉底。"""
+    dates: list[date] = []
+    if t.release_date:
+        dates.append(t.release_date)
+    for se in t.seasons:
+        if se.air_date:
+            dates.append(se.air_date)
+    if dates:
+        return max(dates)
+    if t.year:
+        return date(t.year, 1, 1)
+    return None
+
+
+def _year_span(t: Title) -> str:
+    years: list[int] = []
+    if t.year:
+        years.append(t.year)
+    for se in t.seasons:
+        if se.air_date:
+            years.append(se.air_date.year)
+    if not years:
+        return "—"
+    lo, hi = min(years), max(years)
+    return f"{lo}–{hi}" if hi > lo else str(lo)
+
+
+def _season_fallback_poster(t: Title) -> str | None:
+    if t.poster_path:
+        return t.poster_path
+    for se in reversed(t.seasons):
+        if se.poster_path:
+            return se.poster_path
+    return None
+
+
+def _tab_status_counts(s: Session, tab: str) -> dict[str, int]:
+    q = _apply_tab_cond(
+        select(Title.tracking_status, func.count(Title.id)).group_by(Title.tracking_status), tab
+    )
+    by_st = {st: int(cnt) for st, cnt in s.execute(q).all()}
+    by_st[ALL_STATUS] = sum(by_st.values())
+    return by_st
+
+
+def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> list[Row]:
+    eff_tab = f.effective_tab if not to_download else (f.tab if f.tab in TABS else "all")
     q = select(Title).options(
         selectinload(Title.series_watch),
         selectinload(Title.brand),
@@ -121,6 +200,8 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
         selectinload(Title.seasons),
         selectinload(Title.themes).selectinload(TitleTheme.theme),
     )
+    q = _apply_tab_cond(q, eff_tab)
+
     if to_download:
         q = q.where(Title.tracking_status == INCLUDED)
     elif f.status and f.status != ALL_STATUS:
@@ -159,7 +240,18 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
 
     titles = list(s.scalars(q))
     lib = library_summaries(s, titles)
-    rows = [Row(t, lib[t.id], season_count=len(t.seasons)) for t in titles]
+    rows = [
+        Row(
+            title=t,
+            library=lib[t.id],
+            season_count=len(t.seasons),
+            episode_total=sum(se.episode_count or 0 for se in t.seasons),
+            year_span=_year_span(t),
+            latest_date=_latest_air_date(t),
+            fallback_poster=_season_fallback_poster(t),
+        )
+        for t in titles
+    ]
     if to_download:
         rows = [r for r in rows if r.library.status not in (HAVE, "none")]
     if f.library:
@@ -169,32 +261,45 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
     for r in rows:
         r.rating = ratings.get(r.title.id)
 
+    demote_upcoming = not to_download and f.status == ALL_STATUS
     if f.sort == "rating":
         rows.sort(
             key=lambda r: (
+                0 if (demote_upcoming and r.title.tracking_status == UPCOMING) else 1,
                 (r.rating or (None,))[0] or 0.0,
                 (r.title.youtube_video.view_count or 0) if r.title.youtube_video else 0,
-                r.title.year or 0,
+                r.latest_date.toordinal() if r.latest_date else 0,
             ),
             reverse=True,
         )
     elif f.sort == "title":
         rows.sort(key=lambda r: r.title.display_title.lower())
-    else:  # year：最新在前
+    else:  # year：按最新季/集播出日期降序；status=all 时把未开播空壳降权到末尾
         rows.sort(
             key=lambda r: (
-                r.title.release_date.toordinal()
-                if r.title.release_date
-                else (r.title.year or 0) * 366,
+                0 if (demote_upcoming and r.title.tracking_status == UPCOMING) else 1,
+                r.latest_date.toordinal() if r.latest_date else 0,
                 r.title.id,
             ),
             reverse=True,
         )
+    return rows
 
+
+def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
+    eff_tab = f.effective_tab if not to_download else (f.tab if f.tab in TABS else "all")
+    rows = _build_title_rows(s, f, to_download=to_download)
     total = len(rows)
     pages = max(1, -(-total // PAGE_SIZE))
     page = min(max(1, f.page), pages)
-    return Page(rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE], total, page, pages)
+    st_counts = {} if to_download else _tab_status_counts(s, eff_tab)
+    return Page(
+        rows=rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE],
+        total=total,
+        page=page,
+        pages=pages,
+        status_counts=st_counts,
+    )
 
 
 def _match_library(lib: LibrarySummary, want: str) -> bool:
@@ -259,6 +364,7 @@ def search(s: Session, q: str, limit: int = 100) -> list[Title]:
             selectinload(Title.channel),
             selectinload(Title.series_watch),
             selectinload(Title.youtube_video),
+            selectinload(Title.seasons),
             selectinload(Title.themes).selectinload(TitleTheme.theme),
         )
         .where(cond)
@@ -268,19 +374,29 @@ def search(s: Session, q: str, limit: int = 100) -> list[Title]:
     return sorted(rows, key=lambda t: (order.get(t.tracking_status, 3), -(t.year or 0)))
 
 
-# ---------- 审核页 ----------
+# ---------- 审核页与连审定位 ----------
 
 
 @dataclass
 class ReviewFilters:
     source: str = ""  # "brand:UK-2" / "channel:veritasium" / ""
     suggestion: str = ""  # "include" / "exclude" / "none" / ""
+    theme: str = ""
+    year_from: int | None = None
+    sort: str = "group"  # group / rating / year
     q: str = ""
     page: int = 1
 
     def query_string(self, **override) -> str:
         d = {**self.__dict__, **override}
-        return urlencode({k: v for k, v in d.items() if v not in (None, "")})
+        cleaned = {}
+        for k, v in d.items():
+            if v in (None, ""):
+                continue
+            if k == "sort" and v == "group":
+                continue
+            cleaned[k] = v
+        return urlencode(cleaned)
 
 
 @dataclass
@@ -291,6 +407,7 @@ class ReviewGroup:
     total: int
     n_include: int
     n_exclude: int
+    ratings: dict[int, tuple[float | None, int | None]] = field(default_factory=dict)
 
     @property
     def n_manual(self) -> int:
@@ -317,6 +434,58 @@ class ReviewPage:
     suggestion_counts: dict[str, int] = field(default_factory=dict)
 
 
+def _review_base_query(
+    *,
+    source: str = "",
+    suggestion: str = "",
+    theme: str = "",
+    year_from: int | None = None,
+    q_text: str = "",
+):
+    base = (
+        select(Title)
+        .outerjoin(Brand, Title.brand_id == Brand.id)
+        .outerjoin(Channel, Title.channel_id == Channel.id)
+        .where(Title.tracking_status == PENDING)
+    )
+    if source.startswith("brand:"):
+        base = base.where(Brand.code == source.removeprefix("brand:"))
+    elif source.startswith("channel:"):
+        base = base.where(Channel.key == source.removeprefix("channel:"))
+    elif source == "other":
+        base = base.where(Title.brand_id.is_(None), Title.channel_id.is_(None))
+
+    if suggestion == INCLUDE:
+        base = base.where(Title.screen_suggestion == INCLUDE)
+    elif suggestion == EXCLUDE:
+        base = base.where(Title.screen_suggestion == EXCLUDE)
+    elif suggestion == "none":
+        base = base.where(Title.screen_suggestion.is_(None))
+
+    if theme:
+        sub = (
+            select(TitleTheme.title_id)
+            .join(Theme, TitleTheme.theme_id == Theme.id)
+            .where(or_(Theme.key == theme, Theme.key.like(theme + ".%")))
+        )
+        base = base.where(Title.id.in_(sub))
+
+    if year_from:
+        base = base.where(Title.year >= year_from)
+
+    if q_text.strip():
+        like = f"%{q_text.strip()}%"
+        base = base.where(
+            or_(
+                Title.title_en.ilike(like),
+                Title.title_zh.like(like),
+                Title.overview_en.ilike(like),
+                Title.overview_zh.like(like),
+            )
+        )
+    return base
+
+
 def review_page(
     s: Session,
     page: int = 1,
@@ -324,10 +493,12 @@ def review_page(
     *,
     source: str = "",
     suggestion: str = "",
+    theme: str = "",
+    year_from: int | None = None,
+    sort: str = "group",
     q_text: str = "",
 ) -> ReviewPage:
-    """待审核条目分页，支持按品牌/频道、按初筛建议与关键词过滤，同时保留整组真实计数。"""
-    # 1. 全局待审核统计（用于过滤条上的来源计数与建议计数）
+    """待审核条目分页，支持按品牌/频道、初筛建议、主题、年份、评分/年份排序与关键词过滤。"""
     all_stat_rows = s.execute(
         select(
             Title.brand_id,
@@ -367,38 +538,9 @@ def review_page(
         "exclude": total_exc,
     }
 
-    # 2. 按当前筛选条件构建查询
-    base = (
-        select(Title)
-        .outerjoin(Brand, Title.brand_id == Brand.id)
-        .outerjoin(Channel, Title.channel_id == Channel.id)
-        .where(Title.tracking_status == PENDING)
+    base = _review_base_query(
+        source=source, suggestion=suggestion, theme=theme, year_from=year_from, q_text=q_text
     )
-    if source.startswith("brand:"):
-        base = base.where(Brand.code == source.removeprefix("brand:"))
-    elif source.startswith("channel:"):
-        base = base.where(Channel.key == source.removeprefix("channel:"))
-    elif source == "other":
-        base = base.where(Title.brand_id.is_(None), Title.channel_id.is_(None))
-
-    if suggestion == INCLUDE:
-        base = base.where(Title.screen_suggestion == INCLUDE)
-    elif suggestion == EXCLUDE:
-        base = base.where(Title.screen_suggestion == EXCLUDE)
-    elif suggestion == "none":
-        base = base.where(Title.screen_suggestion.is_(None))
-
-    if q_text.strip():
-        like = f"%{q_text.strip()}%"
-        base = base.where(
-            or_(
-                Title.title_en.ilike(like),
-                Title.title_zh.like(like),
-                Title.overview_en.ilike(like),
-                Title.overview_zh.like(like),
-            )
-        )
-
     total = int(s.scalar(select(func.count()).select_from(base.subquery())) or 0)
     page_size = max(1, page_size)
     pages = max(1, -(-total // page_size))
@@ -406,25 +548,44 @@ def review_page(
     if total == 0:
         return ReviewPage([], 0, all_pending, 1, 1, page_size, source_options, sugg_counts)
 
-    titles = s.scalars(
-        base.options(
-            selectinload(Title.brand),
-            selectinload(Title.channel),
-            selectinload(Title.youtube_video),
-            selectinload(Title.seasons),
-            selectinload(Title.themes).selectinload(TitleTheme.theme),
+    opts = [
+        selectinload(Title.brand),
+        selectinload(Title.channel),
+        selectinload(Title.youtube_video),
+        selectinload(Title.seasons),
+        selectinload(Title.themes).selectinload(TitleTheme.theme),
+    ]
+    if sort == "rating":
+        all_titles = list(s.scalars(base.options(*opts)))
+        r_map = latest_ratings(s, [t.id for t in all_titles])
+        all_titles.sort(
+            key=lambda t: ((r_map.get(t.id) or (None,))[0] or 0.0, t.year or 0, t.id),
+            reverse=True,
         )
-        .order_by(
-            Brand.code.is_(None),
-            Brand.code,
-            Channel.key.is_(None),
-            Channel.key,
-            Title.year.desc(),
-            Title.id,
-        )
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
+        titles = all_titles[(page - 1) * page_size : page * page_size]
+    elif sort == "year":
+        titles = s.scalars(
+            base.options(*opts)
+            .order_by(Title.year.desc(), Title.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        r_map = latest_ratings(s, [t.id for t in titles])
+    else:
+        titles = s.scalars(
+            base.options(*opts)
+            .order_by(
+                Brand.code.is_(None),
+                Brand.code,
+                Channel.key.is_(None),
+                Channel.key,
+                Title.year.desc(),
+                Title.id,
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        r_map = latest_ratings(s, [t.id for t in titles])
 
     grouped: dict[
         tuple[int | None, int | None], tuple[Brand | None, Channel | None, list[Title]]
@@ -443,6 +604,7 @@ def review_page(
             total=stats_by_group[gkey][0],
             n_include=stats_by_group[gkey][1],
             n_exclude=stats_by_group[gkey][2],
+            ratings=r_map,
         )
         for gkey, (brand, channel, items) in grouped.items()
     ]
@@ -464,7 +626,65 @@ def review_groups(s: Session) -> list[tuple[Brand | None, list[Title]]]:
     return [(g.brand, g.items) for g in rp.groups]
 
 
-# ---------- 长青栏目单集按内容主题分组 ----------
+def next_pending_id(
+    s: Session,
+    current: Title,
+    *,
+    source: str = "",
+    suggestion: str = "",
+    theme: str = "",
+    year_from: int | None = None,
+    q_text: str = "",
+) -> int | None:
+    """详情页连审辅助：找出同筛选队列（或同品牌/频道）中的下一部待审核作品 ID。"""
+    eff_source = source
+    if not eff_source and not theme and not suggestion and not year_from and not q_text:
+        if current.brand:
+            eff_source = f"brand:{current.brand.code}"
+        elif current.channel:
+            eff_source = f"channel:{current.channel.key}"
+
+    base = _review_base_query(
+        source=eff_source,
+        suggestion=suggestion,
+        theme=theme,
+        year_from=year_from,
+        q_text=q_text,
+    )
+    ids = list(
+        s.scalars(
+            base.order_by(
+                Brand.code.is_(None),
+                Brand.code,
+                Channel.key.is_(None),
+                Channel.key,
+                Title.year.desc(),
+                Title.id,
+            )
+            .with_only_columns(Title.id)
+            .limit(400)
+        )
+    )
+    if not ids:
+        # 当前来源已审空时，回退找全库剩余第一条待审核
+        if eff_source:
+            fallback = s.scalar(
+                select(Title.id)
+                .where(Title.tracking_status == PENDING, Title.id != current.id)
+                .order_by(Title.year.desc(), Title.id)
+                .limit(1)
+            )
+            return int(fallback) if fallback is not None else None
+        return None
+    if current.id in ids:
+        idx = ids.index(current.id)
+        if idx + 1 < len(ids):
+            return int(ids[idx + 1])
+        return int(ids[0]) if len(ids) > 1 else None
+    return int(ids[0])
+
+
+# ---------- 长青栏目单集按内容主题去重流 + 单季视图 ----------
 
 
 @dataclass
@@ -495,8 +715,10 @@ def episode_theme_context(
     ep_year: int | None = None,
     ep_lib: str = "",
     ep_q: str = "",
+    ep_page: int = 1,
+    page_size: int = EP_PAGE_SIZE,
 ) -> dict:
-    """构建长青栏目单集主题分组视图与筛选计数。"""
+    """构建长青栏目单集主题筛选与去重分页流（避免同集多主题重复刷屏与整页万米展开）。"""
     all_items: list[EpisodeItem] = []
     years: set[int] = set()
     for se in title.seasons:
@@ -534,13 +756,21 @@ def episode_theme_context(
             continue
         if q_low:
             hay = " ".join(
-                filter(None, [item.episode.name_en, item.episode.name_zh, item.episode.overview])
+                filter(
+                    None,
+                    [
+                        item.episode.name_en,
+                        item.episode.name_zh,
+                        item.episode.overview,
+                        item.episode.overview_zh,
+                    ],
+                )
             ).lower()
             if q_low not in hay:
                 continue
         base_items.append(item)
 
-    # 按主题聚合
+    # 按主题聚合（用于顶部芯片计数 + 按主题批量标片源）
     buckets: dict[str, tuple[str, int, list[EpisodeItem]]] = {}
     unclassified: list[EpisodeItem] = []
     for item in base_items:
@@ -564,14 +794,26 @@ def episode_theme_context(
         planned = sum(1 for x in unclassified if x.episode.library_status == PLANNED)
         groups.append(EpisodeThemeGroup("unclassified", "未分类", unclassified, have, planned))
 
-    # 主题筛选芯片（总是展示当前年份/状态下的全部主题分布）
     theme_chips = [(g.key, g.name, g.total) for g in groups]
 
-    # 如果选定了某个主题，只展示该主题组
+    # 去重后的单集列表：选定具体主题时只看该主题；未选主题时展示全部去重最新流
+    active_group = next((g for g in groups if g.key == ep_theme), None) if ep_theme else None
+    flat_items = (active_group.items if active_group else []) if ep_theme else base_items
+
+    total_items = len(flat_items)
+    ep_pages = max(1, -(-total_items // max(1, page_size)))
+    eff_page = min(max(1, ep_page), ep_pages)
+    page_items = flat_items[(eff_page - 1) * page_size : eff_page * page_size]
+
     visible_groups = [g for g in groups if g.key == ep_theme] if ep_theme else groups
 
     return {
         "ep_groups": visible_groups,
+        "ep_active_group": active_group,
+        "ep_items": page_items,
+        "ep_items_total": total_items,
+        "ep_page": eff_page,
+        "ep_pages": ep_pages,
         "ep_theme_chips": theme_chips,
         "ep_total_filtered": len(base_items),
         "ep_total_all": len(all_items),
@@ -581,6 +823,54 @@ def episode_theme_context(
         "ep_lib": ep_lib,
         "ep_q": ep_q,
     }
+
+
+def evergreen_hub(s: Session) -> list[dict]:
+    """长青栏目专页数据：每个启用栏目的封面、最新年份、季/集数、入库进度与热门内容主题芯片。"""
+    out = []
+    watches = list(
+        s.scalars(select(SeriesWatch).where(SeriesWatch.enabled).order_by(SeriesWatch.id))
+    )
+    for sw in watches:
+        title = s.scalar(
+            select(Title)
+            .options(
+                selectinload(Title.brand),
+                selectinload(Title.series_watch),
+                selectinload(Title.seasons)
+                .selectinload(Season.episodes)
+                .selectinload(Episode.themes)
+                .selectinload(EpisodeTheme.theme),
+            )
+            .where(Title.series_watch_id == sw.id)
+        )
+        if title is None:
+            out.append(
+                {
+                    "series": sw,
+                    "title": None,
+                    "lib": None,
+                    "seasons": 0,
+                    "episodes": 0,
+                    "year_span": "—",
+                    "top_themes": [],
+                }
+            )
+            continue
+        lib = library_summaries(s, [title])[title.id]
+        ep_ctx = episode_theme_context(title)
+        out.append(
+            {
+                "series": sw,
+                "title": title,
+                "lib": lib,
+                "seasons": len(title.seasons),
+                "episodes": ep_ctx["ep_total_all"],
+                "year_span": _year_span(title),
+                "top_themes": ep_ctx["ep_theme_chips"][:6],
+            }
+        )
+    return out
 
 
 # ---------- 首页概览与辅助 ----------

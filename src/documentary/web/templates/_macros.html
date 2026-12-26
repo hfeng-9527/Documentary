@@ -1,13 +1,69 @@
-{# 共用的小块：封面/缩略图、来源标签、片源按钮、跟踪状态标签、评分/播放量、主题标签 #}
+{# 共用组件：封面/季海报/单集剧照、排版兜底封面、来源标签、片源按钮、跟踪状态标签、评分/播放量、主题标签 #}
 
-{% macro poster(t, cls="poster") -%}
+{% macro _cover_tone(t) -%}
+  {%- if t.kind == "video" -%}tone-yt
+  {%- elif t.series_watch -%}tone-sw
+  {%- elif t.brand and t.brand.code == "UK-2" -%}tone-uk2
+  {%- elif t.brand and t.brand.code == "UK-1" -%}tone-uk1
+  {%- elif t.brand and t.brand.code == "US-5" -%}tone-us5
+  {%- else -%}tone-other
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro poster(t, cls="poster", fallback_season_poster=None, large=False) -%}
+  {% set pbase = POSTER_LARGE_BASE if large else POSTER_BASE %}
   {% if t.kind == "video" and t.youtube_video and t.youtube_video.thumbnail_url %}
     <img class="{{ cls }} thumb-video" src="{{ t.youtube_video.thumbnail_url }}" alt="" loading="lazy">
   {% elif t.poster_path %}
-    <img class="{{ cls }}" src="{{ POSTER_BASE }}{{ t.poster_path }}" alt="" loading="lazy">
+    <img class="{{ cls }}" src="{{ pbase }}{{ t.poster_path }}" alt="" loading="lazy">
+  {% elif fallback_season_poster %}
+    <img class="{{ cls }}" src="{{ pbase }}{{ fallback_season_poster }}" alt="" loading="lazy">
+  {% elif t.backdrop_path %}
+    <img class="{{ cls }} poster-backdrop" src="{{ STILL_BASE }}{{ t.backdrop_path }}" alt="" loading="lazy">
   {% else %}
-    <div class="{{ cls }} noposter{% if t.kind == 'video' %} thumb-video{% endif %}">无封面</div>
+    <div class="{{ cls }} typo-cover {{ _cover_tone(t) }}{% if t.kind == 'video' %} thumb-video{% endif %}">
+      <span class="typo-yr">{{ t.year or "" }}</span>
+      <span class="typo-name">{{ t.display_title }}</span>
+    </div>
   {% endif %}
+{%- endmacro %}
+
+{% macro season_poster(se, t) -%}
+  <div class="season-cover-box">
+    {% if se.poster_path %}
+      <img class="season-cover" src="{{ POSTER_BASE }}{{ se.poster_path }}" alt="" loading="lazy">
+    {% elif t.poster_path %}
+      <img class="season-cover is-fallback" src="{{ POSTER_BASE }}{{ t.poster_path }}" alt="" loading="lazy">
+    {% elif t.backdrop_path %}
+      <img class="season-cover is-fallback" src="{{ STILL_BASE }}{{ t.backdrop_path }}" alt="" loading="lazy">
+    {% else %}
+      <div class="season-cover typo-cover {{ _cover_tone(t) }}">
+        <span class="typo-yr">{{ se.air_date.year if se.air_date else "" }}</span>
+        <span class="typo-name">S{{ se.season_number }}</span>
+      </div>
+    {% endif %}
+    <span class="season-num-pill">S{{ "%02d"|format(se.season_number) }}</span>
+  </div>
+{%- endmacro %}
+
+{% macro episode_still(ep, se, t, show_season=False) -%}
+  <div class="ep-still-wrap">
+    {% if ep.still_path %}
+      <img class="ep-still" src="{{ STILL_BASE }}{{ ep.still_path }}" alt="" loading="lazy">
+    {% elif se.poster_path %}
+      <img class="ep-still is-fallback" src="{{ POSTER_BASE }}{{ se.poster_path }}" alt="" loading="lazy">
+    {% elif t.backdrop_path %}
+      <img class="ep-still is-fallback" src="{{ STILL_BASE }}{{ t.backdrop_path }}" alt="" loading="lazy">
+    {% elif t.poster_path %}
+      <img class="ep-still is-fallback" src="{{ POSTER_BASE }}{{ t.poster_path }}" alt="" loading="lazy">
+    {% else %}
+      <div class="ep-still typo-cover {{ _cover_tone(t) }}">
+        <span class="typo-name">E{{ "%02d"|format(ep.episode_number) }}</span>
+      </div>
+    {% endif %}
+    <span class="ep-badge-code">{% if show_season %}S{{ se.season_number }}·{% endif %}E{{ "%02d"|format(ep.episode_number) }}</span>
+    {% if ep.runtime_min %}<span class="ep-badge-dur">{{ ep.runtime_min }}m</span>{% endif %}
+  </div>
 {%- endmacro %}
 
 {% macro source_badge(t) -%}

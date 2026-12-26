@@ -1,0 +1,37 @@
+{% from "_macros.html" import lib_buttons, tracking_badge %}
+<div class="card-actions" id="card-act-{{ t.id }}">
+  {% if t.tracking_status == "included" %}
+    <div class="card-actions-left">
+      {% include "_row_library.html" %}
+    </div>
+  {% elif t.tracking_status == "pending" %}
+    <div class="card-actions-left">
+      <form class="quick-act-form" method="post" action="/review/{{ t.id }}"
+            hx-post="/review/{{ t.id }}" hx-target="#card-act-{{ t.id }}" hx-swap="outerHTML">
+        <input type="hidden" name="scope" value="card">
+        <button type="submit" name="action" value="include" class="ok btn-sm">✓ 收录</button>
+        <button type="submit" name="action" value="exclude" class="bad btn-sm">✗ 排除</button>
+      </form>
+      {% if t.screen_suggestion %}
+        <span class="sugg-mini s-{{ t.screen_suggestion }}">{{ SUGGESTION_ZH[t.screen_suggestion] }}</span>
+      {% endif %}
+    </div>
+  {% else %}
+    <div class="card-actions-left">
+      {{ tracking_badge(t.tracking_status) }}
+      <form class="quick-act-form" method="post" action="/review/{{ t.id }}"
+            hx-post="/review/{{ t.id }}" hx-target="#card-act-{{ t.id }}" hx-swap="outerHTML">
+        <input type="hidden" name="scope" value="card">
+        <button type="submit" name="action" value="include" class="btn-sm">改为收录</button>
+        {% if t.tracking_status == "excluded" %}
+          <button type="submit" name="action" value="pending" class="btn-sm">撤回待审</button>
+        {% endif %}
+      </form>
+    </div>
+  {% endif %}
+  <div class="card-actions-right">
+    <button type="button" class="btn-sm btn-ghost"
+            hx-get="/title/{{ t.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">快速预览</button>
+    <a class="btn-sm btn-ghost" href="/title/{{ t.id }}{% if detail_qs %}?{{ detail_qs }}{% endif %}">详情 →</a>
+  </div>
+</div>

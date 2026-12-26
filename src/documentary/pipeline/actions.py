@@ -60,7 +60,13 @@ def set_themes(s: Session, title: Title, keys: list[str]) -> None:
 def apply_group(
     s: Session, brand_id: int | None, mode: str, *, channel_id: int | None = None
 ) -> dict[str, int]:
-    """整组处理一个品牌或 YouTube 频道的待审核条目。mode：all 全部收录 / suggested 按建议处理。"""
+    """整组处理一个品牌或 YouTube 频道的待审核条目。
+
+    mode：
+    - all：全部收录
+    - suggested：建议收录的收录、建议排除的排除、需人工留下
+    - exclude_suggested：仅排除建议排除的条目，其余全部保留待审
+    """
     q = select(Title).where(Title.tracking_status == PENDING)
     if channel_id is not None:
         q = q.where(Title.channel_id == channel_id)
@@ -71,6 +77,16 @@ def apply_group(
     titles = s.scalars(q).all()
     done = {"included": 0, "excluded": 0, "left": 0}
     for t in titles:
+        if mode == "exclude_suggested":
+            if t.screen_suggestion == EXCLUDE:
+                reason = "按初筛建议排除：" + "；".join(
+                    r for r in t.screen_reasons if not r.startswith("主题：")
+                )
+                set_tracking(s, t, EXCLUDED, reason=reason, actor=MANUAL)
+                done["excluded"] += 1
+            else:
+                done["left"] += 1
+            continue
         if mode == "all" or t.screen_suggestion == INCLUDE:
             include(s, t)
             done["included"] += 1
@@ -83,6 +99,22 @@ def apply_group(
         else:
             done["left"] += 1
     return done
+
+
+def update_zh(
+    s: Session,
+    title: Title,
+    *,
+    title_zh: str | None = None,
+    overview_zh: str | None = None,
+) -> None:
+    """人工编辑作品中文片名/简介，锁定 zh_origin=manual（后续自动翻译/同步不覆盖）。"""
+    tzh = (title_zh or "").strip() or None
+    ozh = (overview_zh or "").strip() or None
+    title.title_zh = tzh
+    title.overview_zh = ozh
+    title.zh_origin = MANUAL if (tzh or ozh) else None
+    s.flush()
 
 
 def mark(s: Session, obj, status: str) -> None:

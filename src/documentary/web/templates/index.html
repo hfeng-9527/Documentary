@@ -8,9 +8,9 @@
     <a href="/titles"><b>{{ counts.get("included", 0) }}</b>已收录</a>
     <a href="/to-download"><b>{{ counts.get("to_download_titles", 0) }}</b>待下载</a>
     <a href="/to-download?library=planned"><b>{{ counts.get("planned_titles", 0) }}</b>有计划中</a>
-    <a href="/titles?library=have"><b>{{ counts.get("have_titles", 0) }}</b>全部已入库</a>
+    <a href="/titles?tab=all&library=have"><b>{{ counts.get("have_titles", 0) }}</b>全部已入库</a>
     <a href="/review" class="{% if counts.get('pending', 0) %}stat-warn{% endif %}"><b>{{ counts.get("pending", 0) }}</b>待审核</a>
-    <a href="/titles?status=upcoming"><b>{{ counts.get("upcoming", 0) }}</b>待播</a>
+    <a href="/titles?tab=tv&status=upcoming"><b>{{ counts.get("upcoming", 0) }}</b>待播</a>
     <a href="/titles?status=all"><b>{{ counts.get("total_titles", 0) }}</b>全部状态</a>
   </div>
 </section>
@@ -18,7 +18,11 @@
 <section class="card source-grid-wrap">
   <div class="section-head">
     <h2>快速按来源浏览</h2>
-    <a class="muted" href="/titles?status=all">查看全部作品 →</a>
+    <div class="inline-links">
+      <a class="muted" href="/titles?tab=tv&status=all">电视纪录片 →</a>
+      <a class="muted" href="/evergreen">长青栏目 →</a>
+      <a class="muted" href="/titles?tab=youtube">YouTube →</a>
+    </div>
   </div>
   <div class="source-grid">
     <div class="source-col">
@@ -27,13 +31,13 @@
       <ul class="source-list">
         {% for item in sources.brands %}{% set b = item.brand %}
         <li>
-          <a href="/titles?status=all&brand={{ b.code }}">
+          <a href="/titles?tab=tv&status=all&brand={{ b.code }}">
             <span class="dot {% if b.code == 'UK-2' %}dot-uk2{% elif b.code == 'UK-1' %}dot-uk1{% elif b.code == 'US-5' %}dot-us5{% else %}dot-other{% endif %}"></span>
             <span class="src-name">{{ b.name }}</span>
           </a>
           <span class="src-counts muted">
-            <a href="/titles?brand={{ b.code }}">收 {{ item.included }}</a>
-            {% if item.pending %} · <a href="/review?source=brand:{{ b.code }}" class="warn-link">审 {{ item.pending }}</a>{% endif %}
+            <a href="/titles?tab=tv&brand={{ b.code }}">收 {{ item.included }}</a>
+            {% if item.pending %} · <a href="/titles?tab=tv&status=pending&brand={{ b.code }}" class="warn-link">审 {{ item.pending }}</a>{% endif %}
           </span>
         </li>
         {% endfor %}
@@ -42,7 +46,7 @@
     </div>
 
     <div class="source-col">
-      <h3>重点长青栏目（按内容主题浏览）</h3>
+      <h3>重点长青栏目（<a href="/evergreen">专页</a>）</h3>
       {% if sources.series %}
       <ul class="source-list">
         {% for item in sources.series %}{% set sw = item.series %}
@@ -66,12 +70,12 @@
       <ul class="source-list">
         {% for item in sources.channels %}{% set ch = item.channel %}
         <li>
-          <a href="/titles?channel={{ ch.key }}">
+          <a href="/titles?tab=youtube&channel={{ ch.key }}">
             <span class="dot dot-yt"></span>
             <span class="src-name">{{ ch.name }}</span>
           </a>
           <span class="src-counts muted">
-            <a href="/titles?channel={{ ch.key }}">{{ item.included }} 条</a>
+            <a href="/titles?tab=youtube&channel={{ ch.key }}">{{ item.included }} 条</a>
             {% if item.pending %} · <a href="/review?source=channel:{{ ch.key }}" class="warn-link">审 {{ item.pending }}</a>{% endif %}
           </span>
         </li>

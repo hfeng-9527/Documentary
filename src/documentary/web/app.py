@@ -1,6 +1,6 @@
-"""网页（FastAPI + Jinja2 + htmx）：作品、待下载、审核、详情、搜索、概览。
+"""网页（FastAPI + Jinja2 + htmx）：纪录片、长青栏目、YouTube、待下载、审核、详情与抽屉。
 
-网页只读写数据库，不调外部接口。改状态的按钮用 htmx 局部刷新，不支持 htmx 时退回整页跳转。
+网页默认只读写数据库；仅在用户主动点击普通系列的“加载本季分集与剧照”时按需调 TMDB 并缓存入库。
 """
 
 # 不用 from __future__ import annotations：FastAPI 要在运行时解析函数里定义的 DB 类型
@@ -9,7 +9,9 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +22,7 @@ from sqlalchemy.orm import Session, selectinload
 from documentary import __version__
 from documentary.core.config import Settings, check_config, load_settings
 from documentary.core.db import db_status, make_engine, recent_runs
+from documentary.core.http import SourceError
 from documentary.core.models import (
     Episode,
     EpisodeTheme,
@@ -30,6 +33,7 @@ from documentary.core.models import (
     TitleTheme,
 )
 from documentary.pipeline import actions
+from documentary.pipeline.discover import sync_season_episodes_from_tmdb
 from documentary.pipeline.prescreen import EXCLUDE, INCLUDE, ORIGIN_ZH
 from documentary.pipeline.states import (
     ACTOR_ZH,
@@ -48,7 +52,12 @@ STATUS_ZH = {"running": "运行中", "success": "成功", "partial": "部分失�
 TRIGGER_ZH = {"cli": "命令行", "cron": "定时", "web": "网页按钮"}
 SUGGESTION_ZH = {INCLUDE: "建议收录", EXCLUDE: "建议排除", None: "需人工判断"}
 POSTER_BASE = "https://image.tmdb.org/t/p/w185"
+POSTER_LARGE_BASE = "https://image.tmdb.org/t/p/w342"
+STILL_BASE = "https://image.tmdb.org/t/p/w300"
+BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 TRACKING_FILTER_ZH = {ALL_STATUS: "全部", **TRACKING_ZH}
+QUICK_EXCLUDE_REASONS = ["真人秀/杂片", "题材不感兴趣", "非英语/暂不看"]
+ZH_ORIGIN_ZH = {"tmdb": "TMDB", "jellyfin": "Jellyfin", "llm": "AI 翻译", "manual": "人工编辑"}
 
 
 def _localtime(dt: datetime | None, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
@@ -79,7 +88,11 @@ def _duration_zh(sec: int | None) -> str:
     return f"{mins} 分钟"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    tmdb_transport: httpx.BaseTransport | None = None,
+) -> FastAPI:
     settings = settings or load_settings()
     app = FastAPI(title="纪录片跟踪", version=__version__, docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -96,11 +109,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         LIBRARY_ZH=LIBRARY_ZH,
         SUGGESTION_ZH=SUGGESTION_ZH,
         REVIEW_SUGGESTIONS=queries.REVIEW_SUGGESTIONS,
+        REVIEW_SORTS=queries.REVIEW_SORTS,
         ORIGIN_ZH=ORIGIN_ZH,
         ACTOR_ZH=ACTOR_ZH,
+        ZH_ORIGIN_ZH=ZH_ORIGIN_ZH,
         KINDS=queries.KINDS,
+        TABS=queries.TABS,
         YEAR_PRESETS=queries.YEAR_PRESETS,
+        QUICK_EXCLUDE_REASONS=QUICK_EXCLUDE_REASONS,
         POSTER_BASE=POSTER_BASE,
+        POSTER_LARGE_BASE=POSTER_LARGE_BASE,
+        STILL_BASE=STILL_BASE,
+        BACKDROP_BASE=BACKDROP_BASE,
     )
     engine = make_engine(settings)
 
@@ -125,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         ctx["pending_badge"] = pending_badge or 0
         ctx["nav_path"] = request.url.path
+        ctx.setdefault("nav_tab", "")
         return templates.TemplateResponse(request, name, ctx)
 
     def back(request: Request, default: str = "/") -> RedirectResponse:
@@ -170,7 +191,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         return "ok"
 
-    # ---------- 审核 ----------
+    # ---------- 长青栏目专页 ----------
+
+    @app.get("/evergreen", response_class=HTMLResponse)
+    def evergreen(request: Request, s: DB):
+        return render(request, "evergreen.html", s=s, items=queries.evergreen_hub(s))
+
+    # ---------- 审核工作台 ----------
 
     @app.get("/review", response_class=HTMLResponse)
     def review(
@@ -178,11 +205,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s: DB,
         source: str = "",
         suggestion: str = "",
+        theme: str = "",
+        year_from: Annotated[str, Query()] = "",
+        sort: str = "group",
         q: str = "",
         page: int = 1,
     ):
-        rf = ReviewFilters(source=source, suggestion=suggestion, q=q, page=page)
-        rp = queries.review_page(s, page=page, source=source, suggestion=suggestion, q_text=q)
+        yf = int(year_from) if year_from.isdigit() else None
+        eff_sort = sort if sort in queries.REVIEW_SORTS else "group"
+        rf = ReviewFilters(
+            source=source,
+            suggestion=suggestion,
+            theme=theme,
+            year_from=yf,
+            sort=eff_sort,
+            q=q,
+            page=page,
+        )
+        rp = queries.review_page(
+            s,
+            page=page,
+            source=source,
+            suggestion=suggestion,
+            theme=theme,
+            year_from=yf,
+            sort=eff_sort,
+            q_text=q,
+        )
+        all_th = queries.all_themes(s)
         return render(
             request,
             "review.html",
@@ -192,7 +242,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             review_page=rp,
             groups=rp.groups,
             total=rp.total,
-            themes=queries.all_themes(s),
+            themes=all_th,
+            top_themes=[t for t in all_th if t.parent_key is None],
         )
 
     @app.post("/review/{title_id}")
@@ -204,6 +255,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reason: Annotated[str, Form()] = "",
         themes: Annotated[list[str] | None, Form()] = None,
         edit_themes: Annotated[str, Form()] = "",
+        scope: Annotated[str, Form()] = "review",
     ):
         title = _get_title(s, title_id)
         if action == "include":
@@ -212,10 +264,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         elif action == "exclude":
             actions.exclude(s, title, reason=reason)
             done = "已排除"
+        elif action == "pending":
+            actions.change_tracking(s, title, PENDING, reason="撤回待审核")
+            done = "待审核"
         else:
-            raise HTTPException(400, "action 只能是 include 或 exclude")
+            raise HTTPException(400, "action 只能是 include、exclude 或 pending")
         s.commit()
         if is_htmx(request):
+            if scope == "card":
+                s.expire_all()
+                title = _get_title(s, title_id)
+                lib = library_summaries(s, [title])[title.id]
+                return render(request, "_card_actions.html", s=s, t=title, lib=lib)
             return HTMLResponse(
                 f'<p class="done muted">{html.escape(title.display_title)}：{done}'
                 f' · <a href="/title/{title.id}">详情</a></p>'
@@ -230,8 +290,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         brand_id: Annotated[str, Form()] = "",
         channel_id: Annotated[str, Form()] = "",
     ):
-        if mode not in ("all", "suggested"):
-            raise HTTPException(400, "mode 只能是 all 或 suggested")
+        if mode not in ("all", "suggested", "exclude_suggested"):
+            raise HTTPException(400, "mode 只能是 all、suggested 或 exclude_suggested")
         actions.apply_group(
             s,
             int(brand_id) if brand_id else None,
@@ -241,9 +301,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s.commit()
         return back(request, "/review")
 
-    # ---------- 作品 / 待下载列表 ----------
+    # ---------- 作品 / 纪录片 / YouTube / 待下载列表 ----------
 
     def _filters(
+        tab: str = "",
         brand: str = "",
         channel: str = "",
         theme: str = "",
@@ -259,6 +320,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> Filters:
         valid_status = status if status in TRACKING_FILTER_ZH else INCLUDED
         return Filters(
+            tab=tab if tab in queries.TABS else "",
             brand=brand,
             channel=channel,
             theme=theme,
@@ -278,12 +340,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         top_themes = [t for t in all_th if t.parent_key is None]
         active_parent = f.theme.split(".", 1)[0] if f.theme else ""
         sub_themes = [t for t in all_th if t.parent_key == active_parent] if active_parent else []
+        eff_tab = (
+            f.effective_tab if not to_download else (f.tab if f.tab in queries.TABS else "all")
+        )
         return render(
             request,
             "titles.html",
             s=s,
+            nav_tab=eff_tab,
             page=queries.list_titles(s, f, to_download=to_download),
             f=f,
+            eff_tab=eff_tab,
             to_download=to_download,
             path="/to-download" if to_download else "/titles",
             brands=queries.all_brands(s),
@@ -303,6 +370,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def to_download(
         request: Request,
         s: DB,
+        tab: str = "",
         brand: str = "",
         channel: str = "",
         theme: str = "",
@@ -316,6 +384,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         page: int = 1,
     ):
         f = _filters(
+            tab=tab,
             brand=brand,
             channel=channel,
             theme=theme,
@@ -335,7 +404,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def search(request: Request, s: DB, q: str = ""):
         return render(request, "search.html", s=s, q=q, results=queries.search(s, q))
 
-    # ---------- 详情与长青栏目主题浏览 ----------
+    # ---------- 侧滑快速预览抽屉 ----------
+
+    @app.get("/title/{title_id}/drawer", response_class=HTMLResponse)
+    def title_drawer(request: Request, s: DB, title_id: int):
+        title = _get_title(s, title_id)
+        lib = library_summaries(s, [title])[title.id]
+        return render(
+            request,
+            "_drawer.html",
+            s=s,
+            t=title,
+            lib=lib,
+            refs=_refs(s, title),
+            ratings=queries.ratings_for(s, title),
+            themes=queries.all_themes(s),
+            seasons_desc=list(reversed(title.seasons)),
+        )
+
+    # ---------- 详情页、首屏顺手审核、中文编辑与按需加载分集 ----------
+
+    def _review_ctx_from(
+        r_source: str = "",
+        r_sugg: str = "",
+        r_theme: str = "",
+        r_year: str = "",
+        r_q: str = "",
+    ) -> dict[str, str]:
+        return {
+            "r_source": r_source,
+            "r_sugg": r_sugg,
+            "r_theme": r_theme,
+            "r_year": r_year,
+            "r_q": r_q,
+        }
+
+    def _review_ctx_qs(rctx: dict[str, str]) -> str:
+        return urlencode({k: v for k, v in rctx.items() if v})
 
     @app.get("/title/{title_id}", response_class=HTMLResponse)
     def detail(
@@ -343,16 +448,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s: DB,
         title_id: int,
         view: str = "theme",
+        season: int | None = None,
         ep_theme: str = "",
         ep_year: Annotated[str, Query()] = "",
         ep_lib: str = "",
         ep_q: str = "",
+        ep_page: int = 1,
         open_season: int | None = None,
+        r_source: str = "",
+        r_sugg: str = "",
+        r_theme: str = "",
+        r_year: str = "",
+        r_q: str = "",
     ):
         title = _get_title(s, title_id)
         eff_view = "season" if view == "season" else "theme"
         ep_year_int = int(ep_year) if ep_year.isdigit() else None
         all_th = queries.all_themes(s)
+        rctx = _review_ctx_from(r_source, r_sugg, r_theme, r_year, r_q)
+        next_id = queries.next_pending_id(
+            s,
+            title,
+            source=r_source,
+            suggestion=r_sugg,
+            theme=r_theme,
+            year_from=int(r_year) if r_year.isdigit() else None,
+            q_text=r_q,
+        )
         return render(
             request,
             "detail.html",
@@ -362,18 +484,212 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ratings=queries.ratings_for(s, title),
             history=queries.history(s, title),
             themes=all_th,
+            rctx=rctx,
+            rctx_qs=_review_ctx_qs(rctx),
+            next_pending_id=next_id,
             **_library_ctx(
                 s,
                 title,
+                selected_season=season,
                 open_season=open_season,
                 view=eff_view,
                 ep_theme=ep_theme,
                 ep_year=ep_year_int,
                 ep_lib=ep_lib,
                 ep_q=ep_q,
+                ep_page=ep_page,
                 all_th=all_th,
             ),
         )
+
+    @app.get("/title/{title_id}/library-panel", response_class=HTMLResponse)
+    def detail_library_panel(
+        request: Request,
+        s: DB,
+        title_id: int,
+        view: str = "theme",
+        season: int | None = None,
+        ep_theme: str = "",
+        ep_year: Annotated[str, Query()] = "",
+        ep_lib: str = "",
+        ep_q: str = "",
+        ep_page: int = 1,
+    ):
+        """局部刷新季/分集面板（切季、切主题、翻页时不重置整页滚动位置）。"""
+        title = _get_title(s, title_id)
+        all_th = queries.all_themes(s)
+        return render(
+            request,
+            "_library.html",
+            s=s,
+            t=title,
+            themes=all_th,
+            **_library_ctx(
+                s,
+                title,
+                selected_season=season,
+                view="season" if view == "season" else "theme",
+                ep_theme=ep_theme,
+                ep_year=int(ep_year) if ep_year.isdigit() else None,
+                ep_lib=ep_lib,
+                ep_q=ep_q,
+                ep_page=ep_page,
+                all_th=all_th,
+            ),
+        )
+
+    @app.post("/title/{title_id}/quick-review")
+    def detail_quick_review(
+        request: Request,
+        s: DB,
+        title_id: int,
+        action: Annotated[str, Form()],
+        reason: Annotated[str, Form()] = "",
+        themes: Annotated[list[str] | None, Form()] = None,
+        edit_themes: Annotated[str, Form()] = "",
+        go_next: Annotated[str, Form()] = "",
+        r_source: Annotated[str, Form()] = "",
+        r_sugg: Annotated[str, Form()] = "",
+        r_theme: Annotated[str, Form()] = "",
+        r_year: Annotated[str, Form()] = "",
+        r_q: Annotated[str, Form()] = "",
+        scope: Annotated[str, Form()] = "detail",
+    ):
+        """详情页或侧滑抽屉首屏顺手审核：支持原地解锁片源区、以及“保存并看下一部”。"""
+        title = _get_title(s, title_id)
+        rctx = _review_ctx_from(r_source, r_sugg, r_theme, r_year, r_q)
+        next_id = (
+            queries.next_pending_id(
+                s,
+                title,
+                source=r_source,
+                suggestion=r_sugg,
+                theme=r_theme,
+                year_from=int(r_year) if r_year.isdigit() else None,
+                q_text=r_q,
+            )
+            if go_next
+            else None
+        )
+        if action == "include":
+            actions.include(s, title, themes=(themes or []) if edit_themes else None)
+        elif action == "exclude":
+            actions.exclude(s, title, reason=reason)
+        elif action == "pending":
+            actions.change_tracking(s, title, PENDING, reason="退回待审核")
+        else:
+            raise HTTPException(400, "action 只能是 include、exclude 或 pending")
+        s.commit()
+
+        if go_next:
+            qs = _review_ctx_qs(rctx)
+            target = f"/title/{next_id}" + (f"?{qs}" if qs else "") if next_id else "/review"
+            if is_htmx(request):
+                return Response(status_code=200, headers={"HX-Redirect": target})
+            return RedirectResponse(target, status_code=303)
+
+        if is_htmx(request):
+            s.expire_all()
+            title = _get_title(s, title_id)
+            if scope == "drawer":
+                lib = library_summaries(s, [title])[title.id]
+                return render(
+                    request,
+                    "_drawer.html",
+                    s=s,
+                    t=title,
+                    lib=lib,
+                    refs=_refs(s, title),
+                    ratings=queries.ratings_for(s, title),
+                    themes=queries.all_themes(s),
+                    seasons_desc=list(reversed(title.seasons)),
+                )
+            all_th = queries.all_themes(s)
+            nxt = queries.next_pending_id(
+                s,
+                title,
+                source=r_source,
+                suggestion=r_sugg,
+                theme=r_theme,
+                year_from=int(r_year) if r_year.isdigit() else None,
+                q_text=r_q,
+            )
+            return render(
+                request,
+                "_detail_workspace.html",
+                s=s,
+                t=title,
+                themes=all_th,
+                rctx=rctx,
+                rctx_qs=_review_ctx_qs(rctx),
+                next_pending_id=nxt,
+                **_library_ctx(s, title, all_th=all_th),
+            )
+        return RedirectResponse(f"/title/{title_id}", status_code=303)
+
+    @app.post("/title/{title_id}/zh")
+    def update_title_zh(
+        s: DB,
+        title_id: int,
+        title_zh: Annotated[str, Form()] = "",
+        overview_zh: Annotated[str, Form()] = "",
+    ):
+        actions.update_zh(s, _get_title(s, title_id), title_zh=title_zh, overview_zh=overview_zh)
+        s.commit()
+        return RedirectResponse(f"/title/{title_id}", status_code=303)
+
+    @app.post("/season/{season_id}/sync-episodes")
+    def sync_season_episodes(
+        request: Request,
+        s: DB,
+        season_id: int,
+    ):
+        """方案 A 按需拉取普通系列某一季的分集与剧照，写入数据库与 raw.db。"""
+        se = s.scalar(
+            select(Season)
+            .options(
+                selectinload(Season.title).selectinload(Title.series_watch),
+                selectinload(Season.episodes),
+            )
+            .where(Season.id == season_id)
+        )
+        if se is None:
+            _404()
+        sync_error: str | None = None
+        synced_count = 0
+        try:
+            synced_count = sync_season_episodes_from_tmdb(
+                s, settings, se, transport=tmdb_transport, sleep=lambda _sec: None
+            )
+            s.commit()
+        except SourceError as e:
+            s.rollback()
+            sync_error = str(e)
+
+        if is_htmx(request):
+            s.expire_all()
+            title = _get_title(s, se.title_id)
+            all_th = queries.all_themes(s)
+            return render(
+                request,
+                "_library.html",
+                s=s,
+                t=title,
+                themes=all_th,
+                sync_error=sync_error,
+                sync_notice=f"已加载第 {se.season_number} 季共 {synced_count} 集与剧照"
+                if (not sync_error and synced_count)
+                else ("TMDB 暂未收录该季分集信息" if not sync_error else None),
+                **_library_ctx(
+                    s,
+                    title,
+                    selected_season=se.season_number,
+                    open_season=se.id,
+                    view="season" if title.per_episode else "theme",
+                    all_th=all_th,
+                ),
+            )
+        return RedirectResponse(f"/title/{se.title_id}?season={se.season_number}", status_code=303)
 
     @app.post("/title/{title_id}/tracking")
     def tracking(
@@ -410,6 +726,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ep_year: Annotated[str, Form()] = "",
         ep_lib: Annotated[str, Form()] = "",
         ep_q: Annotated[str, Form()] = "",
+        ep_page: Annotated[str, Form()] = "1",
     ):
         ep = s.scalar(
             select(Episode)
@@ -427,12 +744,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 request,
                 s,
                 ep.season.title,
+                selected_season=ep.season.season_number if view == "season" else None,
                 open_season=ep.season_id if view == "season" else None,
                 view=view,
                 ep_theme=ep_theme,
                 ep_year=int(ep_year) if ep_year.isdigit() else None,
                 ep_lib=ep_lib,
                 ep_q=ep_q,
+                ep_page=int(ep_page) if ep_page.isdigit() else 1,
             )
         s.commit()
         return back(request, f"/title/{ep.season.title_id}")
@@ -450,11 +769,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title: Title,
         open_season: int | None,
         *,
+        selected_season: int | None = None,
         view: str = "theme",
         ep_theme: str = "",
         ep_year: int | None = None,
         ep_lib: str = "",
         ep_q: str = "",
+        ep_page: int = 1,
     ):
         s.commit()
         s.expire_all()
@@ -469,12 +790,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             **_library_ctx(
                 s,
                 title,
+                selected_season=selected_season,
                 open_season=open_season,
                 view="season" if view == "season" else "theme",
                 ep_theme=ep_theme,
                 ep_year=ep_year,
                 ep_lib=ep_lib,
                 ep_q=ep_q,
+                ep_page=ep_page,
                 all_th=all_th,
             ),
         )
@@ -484,7 +807,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         se = s.get(Season, season_id) or _404()
         actions.mark(s, se, _status(status))
         if is_htmx(request):
-            return _library_fragment(request, s, se.title, None, view="season")
+            return _library_fragment(
+                request,
+                s,
+                se.title,
+                se.id,
+                selected_season=se.season_number,
+                view="season",
+            )
         s.commit()
         return back(request)
 
@@ -495,7 +825,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         se = s.get(Season, season_id) or _404()
         actions.mark_season_episodes(s, se, _status(status))
         if is_htmx(request):
-            return _library_fragment(request, s, se.title, se.id, view="season")
+            return _library_fragment(
+                request,
+                s,
+                se.title,
+                se.id,
+                selected_season=se.season_number,
+                view="season",
+            )
         s.commit()
         return back(request)
 
@@ -510,6 +847,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ep_year: Annotated[str, Form()] = "",
         ep_lib: Annotated[str, Form()] = "",
         ep_q: Annotated[str, Form()] = "",
+        ep_page: Annotated[str, Form()] = "1",
     ):
         title = _get_title(s, title_id)
         eff_status = _status(status)
@@ -530,6 +868,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ep_year=ep_year_int,
                 ep_lib=ep_lib,
                 ep_q=ep_q,
+                ep_page=int(ep_page) if ep_page.isdigit() else 1,
             )
         s.commit()
         return back(request, f"/title/{title_id}")
@@ -545,6 +884,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ep_year: Annotated[str, Form()] = "",
         ep_lib: Annotated[str, Form()] = "",
         ep_q: Annotated[str, Form()] = "",
+        ep_page: Annotated[str, Form()] = "1",
     ):
         ep = s.get(Episode, episode_id) or _404()
         actions.mark(s, ep, _status(status))
@@ -554,11 +894,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 s,
                 ep.season.title,
                 ep.season_id,
+                selected_season=ep.season.season_number,
                 view=view,
                 ep_theme=ep_theme,
                 ep_year=int(ep_year) if ep_year.isdigit() else None,
                 ep_lib=ep_lib,
                 ep_q=ep_q,
+                ep_page=int(ep_page) if ep_page.isdigit() else 1,
             )
         s.commit()
         return back(request)
@@ -571,7 +913,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         status: Annotated[str, Form()],
         scope: Annotated[str, Form()] = "row",
     ):
-        """整部标记（列表页或视频详情页用）。"""
+        """整部标记（列表页、抽屉或详情页用）。"""
         title = _get_title(s, title_id)
         actions.mark_title(s, title, _status(status))
         s.commit()
@@ -580,6 +922,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             title = _get_title(s, title_id)
             if scope == "detail":
                 return _library_fragment(request, s, title, None)
+            if scope == "drawer":
+                lib = library_summaries(s, [title])[title.id]
+                return render(
+                    request,
+                    "_drawer.html",
+                    s=s,
+                    t=title,
+                    lib=lib,
+                    refs=_refs(s, title),
+                    ratings=queries.ratings_for(s, title),
+                    themes=queries.all_themes(s),
+                    seasons_desc=list(reversed(title.seasons)),
+                )
             lib = library_summaries(s, [title])[title.id]
             return render(request, "_row_library.html", s=s, t=title, lib=lib)
         return back(request)
@@ -637,12 +992,14 @@ def _library_ctx(
     s: Session,
     title: Title,
     *,
+    selected_season: int | None = None,
     open_season: int | None = None,
     view: str = "theme",
     ep_theme: str = "",
     ep_year: int | None = None,
     ep_lib: str = "",
     ep_q: str = "",
+    ep_page: int = 1,
     all_th: list | None = None,
 ) -> dict:
     lib = library_summaries(s, [title])[title.id]
@@ -652,16 +1009,40 @@ def _library_ctx(
         have = sum(1 for e in eps if e.library_status == "have")
         planned = sum(1 for e in eps if e.library_status == "planned")
         seasons.append({"season": se, "have": have, "planned": planned, "total": len(eps)})
+
+    # 选定当前激活季：优先 season 号 → open_season ID → 长青/超5季取最新季，其余取第1季
+    active_season_info = None
+    if seasons:
+        if selected_season is not None:
+            active_season_info = next(
+                (x for x in seasons if x["season"].season_number == selected_season), None
+            )
+        if active_season_info is None and open_season is not None:
+            active_season_info = next((x for x in seasons if x["season"].id == open_season), None)
+        if active_season_info is None:
+            active_season_info = (
+                seasons[-1] if (title.per_episode or len(seasons) > 5) else seasons[0]
+            )
+
     ctx: dict = {
         "lib": lib,
         "seasons": seasons,
+        "seasons_ordered": list(reversed(seasons))
+        if (title.per_episode or len(seasons) > 5)
+        else seasons,
+        "active_season": active_season_info,
         "open_season": open_season,
         "view": view,
     }
     if title.per_episode:
         ctx.update(
             queries.episode_theme_context(
-                title, ep_theme=ep_theme, ep_year=ep_year, ep_lib=ep_lib, ep_q=ep_q
+                title,
+                ep_theme=ep_theme,
+                ep_year=ep_year,
+                ep_lib=ep_lib,
+                ep_q=ep_q,
+                ep_page=ep_page,
             )
         )
         ctx["ep_all_themes"] = all_th if all_th is not None else queries.all_themes(s)

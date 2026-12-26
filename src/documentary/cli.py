@@ -369,6 +369,81 @@ def db_prune_brand(
         typer.secho("✓ 定向清理完成", fg="green")
 
 
+@db_app.command("backfill-media")
+def db_backfill_media(
+    apply: Annotated[
+        bool, typer.Option("--apply", help="真正写入数据库（不加此参数仅预览统计）")
+    ] = False,
+) -> None:
+    """从现有 raw.db 零 API 请求回填作品横幅、季海报/简介、分集剧照与缺失中文简介。"""
+    from documentary.pipeline.maintenance import backfill_media_from_raw
+
+    settings = _settings()
+    if not db_status(settings).up_to_date:
+        typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
+        raise typer.Exit(1)
+    engine = make_engine(settings)
+    try:
+        rep = backfill_media_from_raw(engine, settings.raw_db_path, dry_run=not apply)
+    finally:
+        engine.dispose()
+
+    if not rep.raw_exists:
+        typer.secho(f"✗ 找不到原始库 {settings.raw_db_path}", fg="red", err=True)
+        raise typer.Exit(1)
+    verb = "已回填" if apply else "预计回填"
+    typer.echo(
+        f"扫描 {rep.titles_scanned} 部 TMDB 作品，{verb}："
+        f"横幅 {rep.titles_backdrop}、中文简介救回 {rep.titles_zh_rescued}、"
+        f"季海报 {rep.seasons_poster}、季简介 {rep.seasons_overview}、"
+        f"单集剧照 {rep.episodes_still}。"
+    )
+    if not apply:
+        typer.secho("dry-run：未写入数据库，确认无误后加 --apply 执行", fg="yellow")
+    else:
+        typer.secho("✓ 媒体与译文回填完成", fg="green")
+
+
+@app.command("sync-episodes")
+def sync_episodes_cmd(
+    title_id: Annotated[int | None, typer.Option(help="只同步指定作品 ID 的分集")] = None,
+    force: Annotated[bool, typer.Option("--force", help="即使已有分集也强制刷新")] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="只拉取预览数量，不写数据库")] = False,
+) -> None:
+    """方案 A：为已收录普通系列（或指定作品）补拉各季分集与剧照。"""
+    from documentary.core.http import SourceError
+    from documentary.pipeline.discover import sync_included_episodes
+
+    settings = _settings()
+    if not db_status(settings).up_to_date:
+        typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
+        raise typer.Exit(1)
+    engine = make_engine(settings)
+    try:
+        stats = sync_included_episodes(
+            engine,
+            settings,
+            title_id=title_id,
+            force=force,
+            dry_run=dry_run,
+            progress=typer.echo,
+        )
+    except SourceError as e:
+        typer.secho(f"✗ {e}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    finally:
+        engine.dispose()
+
+    typer.echo(
+        f"处理 {stats['titles']} 部作品、{stats['seasons']} 季、"
+        f"共 {stats['episodes']} 集（TMDB 请求 {stats['requests']} 次）。"
+    )
+    if dry_run:
+        typer.secho("dry-run：没有写数据库", fg="yellow")
+    else:
+        typer.secho("✓ 分集与剧照同步完成", fg="green")
+
+
 @app.command()
 def web() -> None:
     """启动网页。"""
