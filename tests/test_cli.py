@@ -13,7 +13,7 @@ def _use(monkeypatch, settings):
 def test_version():
     result = runner.invoke(cli.app, ["version"])
     assert result.exit_code == 0
-    assert result.output.strip() == __version__ == "0.2.5"
+    assert result.output.strip() == __version__ == "0.2.6"
 
 
 def test_check_config_records_run(monkeypatch, settings):

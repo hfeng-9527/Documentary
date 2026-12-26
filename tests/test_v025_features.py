@@ -384,6 +384,11 @@ def test_v025_channels_evergreen_hub_dedup_drawer_and_in_context_review(tmdb_set
         assert r_drawer.status_code == 200
         assert "顺手审核" in r_drawer.text and "打开完整详情页" in r_drawer.text
 
+        # 确保 [hidden] 强制隐藏抽屉且 style.css 带版本号防缓存
+        r_css = client.get("/static/style.css")
+        assert r_css.status_code == 200 and "[hidden] { display: none !important; }" in r_css.text
+        assert "style.css?v=0.2.6" in r_tv.text
+
         # 5. 详情页首屏顺手审核 + 原地解锁片源 + 连审下一部
         r_detail = client.get(f"/title/{pe2_id}", params={"r_source": "brand:UK-2"})
         assert r_detail.status_code == 200
