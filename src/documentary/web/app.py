@@ -63,6 +63,7 @@ ZH_ORIGIN_ZH = {"tmdb": "TMDB", "jellyfin": "Jellyfin", "llm": "AI 翻译", "man
 MATCH_METHOD_ZH = {
     "tmdb": "TMDB 编号",
     "imdb": "IMDb 编号",
+    "youtube": "YouTube 编号",
     "parent": "父剧季/集号",
     "manual": "人工绑定",
 }

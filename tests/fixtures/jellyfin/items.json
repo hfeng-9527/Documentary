@@ -1,5 +1,5 @@
 {
-  "TotalRecordCount": 14,
+  "TotalRecordCount": 17,
   "Items": [
     {
       "Id": "jf-series-101",
@@ -134,6 +134,29 @@
       "IndexNumber": 1,
       "ProviderIds": {},
       "Path": "/media/docs/LocalDrone/S01E01.mkv"
+    },
+    {
+      "Id": "jf-boxset-ignored",
+      "Type": "BoxSet",
+      "Name": "科学与探索合集",
+      "ProviderIds": {}
+    },
+    {
+      "Id": "jf-yt-hit",
+      "Type": "Movie",
+      "Name": "蓝光 LED 为什么几乎造不出来",
+      "Overview": "来自家用媒体库的 YouTube 科普中文简介。",
+      "ProductionYear": 2024,
+      "ProviderIds": { "youtube": "ytVidHit001" },
+      "Path": "/media/youtube/Veritasium/BlueLED.mkv"
+    },
+    {
+      "Id": "jf-yt-outside",
+      "Type": "Movie",
+      "Name": "未跟踪频道的工程视频",
+      "ProductionYear": 2024,
+      "ProviderIds": { "youtube": "ytVidOut999" },
+      "Path": "/media/youtube/OtherChannel/Video.mkv"
     }
   ]
 }

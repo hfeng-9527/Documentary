@@ -46,6 +46,7 @@ class FakeJellyfin(httpx.BaseTransport):
         if path == "/System/Info":
             return httpx.Response(200, json=self.server_info, request=request)
         if path == "/Items":
+            assert request.url.params.get("CollapseBoxSetItems") == "false"
             start = int(request.url.params.get("StartIndex", "0"))
             limit = int(request.url.params.get("Limit", "500"))
             if self.page_cap is not None:

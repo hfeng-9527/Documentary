@@ -213,12 +213,15 @@ def _reconcile(
     # 1. 预加载编号索引、现有 Jellyfin 缓存、作品与季集结构
     tmdb_refs: dict[str, tuple[str, int]] = {}
     imdb_refs: dict[str, tuple[str, int]] = {}
+    youtube_refs: dict[str, tuple[str, int]] = {}
     jf_refs: dict[str, ExternalRef] = {}
     for ref in s.scalars(select(ExternalRef)):
         if ref.source == "tmdb":
             tmdb_refs[ref.external_id] = (ref.entity_type, ref.entity_id)
         elif ref.source == "imdb":
             imdb_refs[ref.external_id.lower()] = (ref.entity_type, ref.entity_id)
+        elif ref.source == "youtube":
+            youtube_refs[ref.external_id] = (ref.entity_type, ref.entity_id)
         elif ref.source == "jellyfin":
             jf_refs[ref.external_id] = ref
 
@@ -359,6 +362,10 @@ def _reconcile(
             hit = imdb_refs.get(item.imdb_id.lower())
             if hit and hit[0] == "title" and hit[1] in titles_by_id:
                 matched_tid, method = hit[1], "imdb"
+        if matched_tid is None and item.youtube_id:
+            hit = youtube_refs.get(item.youtube_id)
+            if hit and hit[0] == "title" and hit[1] in titles_by_id:
+                matched_tid, method = hit[1], "youtube"
 
         if matched_tid is not None and method is not None:
             row.entity_type = "title"
@@ -382,12 +389,13 @@ def _reconcile(
         else:
             row.entity_type = None
             row.entity_id = None
-            row.match_method = None
             if item.has_external_id:
+                row.match_method = "outside"
                 if item.item_type == "Series":
                     outside_series_jf.add(item.jellyfin_id)
                 result.skipped_outside += 1
             else:
+                row.match_method = None
                 result.unmatched_items += 1
                 result.unmatched_names.append(f"[{item.item_type}] {item.name}")
 
@@ -444,7 +452,6 @@ def _reconcile(
         else:
             row.entity_type = None
             row.entity_id = None
-            row.match_method = None
             parent_known = bool(
                 item.parent_jellyfin_id
                 and (
@@ -453,8 +460,10 @@ def _reconcile(
                 )
             )
             if item.has_external_id or parent_known:
+                row.match_method = "outside"
                 result.skipped_outside += 1
             else:
+                row.match_method = None
                 result.unmatched_items += 1
 
     # Pass C: Episode
@@ -560,7 +569,6 @@ def _reconcile(
         else:
             row.entity_type = None
             row.entity_id = None
-            row.match_method = None
             parent_known = bool(
                 item.parent_jellyfin_id
                 and (
@@ -569,8 +577,10 @@ def _reconcile(
                 )
             )
             if item.has_external_id or parent_known:
+                row.match_method = "outside"
                 result.skipped_outside += 1
             else:
+                row.match_method = None
                 result.unmatched_items += 1
 
     # 3. 标记本轮未再出现的旧缓存项
