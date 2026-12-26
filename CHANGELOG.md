@@ -2,6 +2,13 @@
 
 每个版本写：新增了什么、修了什么、需要你手动做的事。
 
+## v0.3.2 — 增强：支持从 Jellyfin 已有纪录长片与跨品牌剧集反向 TMDB 建档入库
+
+**新增**
+- `sources/tmdb.py` 新增 `Tmdb.movie()` / `parse_movie()`，补齐纪录长片元数据、中文译名/简介、海报、横幅、评分与关键词解析
+- `sources/jellyfin.py` 拉取 `Genres` 字段并识别“纪录 / Documentary”类型
+- `doc sync-jellyfin --import-missing-docs`：对 Jellyfin 库内带“纪录 / Documentary”分类且有 TMDB 编号、但本库尚无记录的长片（`kind = film`）与跨品牌/2010 年前剧集自动从 TMDB 建档（`discovered_via = jellyfin`），同步标为 `included` + `have` 并对齐 Jellyfin 中文，自动避开普通商业电影
+
 ## v0.3.1 — 热修：Jellyfin 展开合集（`CollapseBoxSetItems=false`）并支持 YouTube 编号精确匹配
 
 **修复与增强**

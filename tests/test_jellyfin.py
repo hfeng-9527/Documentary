@@ -406,3 +406,119 @@ def test_cli_check_config_and_sync_jellyfin_from_snapshot(settings, tmp_path, mo
     r_run = runner.invoke(cli_app, ["sync-jellyfin", "--from-snapshot", str(snap)])
     assert r_run.exit_code == 0
     assert "Jellyfin 只读对齐完成" in r_run.stdout
+
+
+def test_import_missing_docs_from_jellyfin_skips_commercial_movies(tmdb_settings):
+    from tmdb_mock import FakeTmdb
+
+    from documentary.core.config import load_catalog
+    from documentary.pipeline.catalog import sync_catalog
+
+    jf_s = _jf_settings(tmdb_settings)
+    upgrade(jf_s)
+    engine = make_engine(jf_s)
+    catalog = load_catalog(jf_s.config_dir)
+
+    jf_items = [
+        {
+            "Id": "jf-doc-movie-44992",
+            "Type": "Movie",
+            "Name": "哈勃望远镜",
+            "Overview": "来自 Jellyfin 的哈勃望远镜中文简介。",
+            "ProductionYear": 2010,
+            "Genres": ["纪录"],
+            "ProviderIds": {"Tmdb": "44992", "Imdb": "tt1433813"},
+        },
+        {
+            "Id": "jf-commercial-movie",
+            "Type": "Movie",
+            "Name": "Oppenheimer",
+            "ProductionYear": 2023,
+            "Genres": ["Drama", "History"],
+            "ProviderIds": {"Tmdb": "872585"},
+        },
+        {
+            "Id": "jf-doc-series-68595",
+            "Type": "Series",
+            "Name": "地球脉动 2",
+            "Overview": "Jellyfin 地球脉动 2 中文简介。",
+            "ProductionYear": 2016,
+            "Genres": ["Documentary"],
+            "ProviderIds": {"Tmdb": "68595"},
+        },
+        {
+            "Id": "jf-doc-series-68595-s1",
+            "Type": "Season",
+            "Name": "第 1 季",
+            "SeriesId": "jf-doc-series-68595",
+            "IndexNumber": 1,
+            "ProviderIds": {},
+        },
+    ]
+
+    try:
+        with Session(engine) as s:
+            sync_catalog(s, catalog)
+            s.commit()
+
+        # 1. dry-run 只统计预计建档，不发 TMDB 请求也不写库
+        fake_tmdb = FakeTmdb()
+        dry = sync_jellyfin(
+            engine,
+            jf_s,
+            dry_run=True,
+            import_missing_docs=True,
+            catalog=catalog,
+            transport=FakeJellyfin(items=jf_items),
+            tmdb_transport=fake_tmdb.transport(),
+            sleep=lambda _sec: None,
+        )
+        assert dry.imported_films == 1 and dry.imported_series == 1
+        assert dry.tmdb_requests == 0
+        assert len(fake_tmdb.calls) == 0
+
+        # 2. 正式导入：仅纳管带“纪录/Documentary”的电影与剧集，跳过普通商业电影
+        res = sync_jellyfin(
+            engine,
+            jf_s,
+            import_missing_docs=True,
+            catalog=catalog,
+            transport=FakeJellyfin(items=jf_items),
+            tmdb_transport=fake_tmdb.transport(),
+            sleep=lambda _sec: None,
+        )
+        assert res.imported_films == 1 and res.imported_series == 1
+        assert res.tmdb_requests == 2
+        assert res.matched_titles == 2
+        assert res.skipped_outside == 1  # Oppenheimer 被跳过
+
+        with Session(engine) as s:
+            titles = list(s.scalars(select(Title)))
+            assert len(titles) == 2
+            film = next(t for t in titles if t.kind == "film")
+            assert film.title_en == "Hubble"
+            assert film.title_zh == "哈勃望远镜" and film.zh_origin == "jellyfin"
+            assert film.overview_zh == "来自 Jellyfin 的哈勃望远镜中文简介。"
+            assert film.tracking_status == INCLUDED and film.library_status == HAVE
+            assert film.discovered_via == "jellyfin"
+            assert film.poster_path == "/hubble_poster.jpg" and film.runtime_min == 44
+
+            series = next(t for t in titles if t.kind == "series")
+            assert series.title_zh == "地球脉动 2" and series.zh_origin == "jellyfin"
+            assert series.tracking_status == INCLUDED
+            assert any(se.library_status == HAVE for se in series.seasons)
+
+        # 3. 幂等复跑：不再重复建档或调用 TMDB
+        res2 = sync_jellyfin(
+            engine,
+            jf_s,
+            import_missing_docs=True,
+            catalog=catalog,
+            transport=FakeJellyfin(items=jf_items),
+            tmdb_transport=fake_tmdb.transport(),
+            sleep=lambda _sec: None,
+        )
+        assert res2.imported_films == 0 and res2.imported_series == 0
+        assert res2.tmdb_requests == 0
+    finally:
+        engine.dispose()

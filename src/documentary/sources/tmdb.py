@@ -50,6 +50,27 @@ class TmdbEpisode:
 
 
 @dataclass
+class TmdbMovie:
+    tmdb_id: int
+    title_en: str | None
+    title_zh: str | None
+    original_title: str | None
+    original_language: str | None
+    release_date: date | None
+    runtime_min: int | None
+    overview_en: str | None
+    overview_zh: str | None
+    companies: list[tuple[int, str]] = field(default_factory=list)
+    genre_ids: list[int] = field(default_factory=list)
+    keywords: list[str] = field(default_factory=list)
+    imdb_id: str | None = None
+    vote_average: float | None = None
+    vote_count: int | None = None
+    poster_path: str | None = None
+    backdrop_path: str | None = None
+
+
+@dataclass
 class TmdbSeries:
     tmdb_id: int
     name_en: str | None
@@ -143,6 +164,16 @@ class Tmdb:
             self.raw.put("tmdb", "tv", str(tv_id), data)
         return parse_series(data)
 
+    def movie(self, movie_id: int) -> TmdbMovie:
+        data = self._get(
+            f"/movie/{movie_id}",
+            language="en-US",
+            append_to_response="keywords,external_ids,translations",
+        )
+        if self.raw:
+            self.raw.put("tmdb", "movie", str(movie_id), data)
+        return parse_movie(data)
+
     def season(self, tv_id: int, number: int) -> list[TmdbEpisode]:
         data = self._get(f"/tv/{tv_id}/season/{number}", language="en-US")
         if self.raw:
@@ -191,6 +222,33 @@ def parse_series(d: dict[str, Any]) -> TmdbSeries:
     )
 
 
+def parse_movie(d: dict[str, Any]) -> TmdbMovie:
+    zh = _zh_translation(d, title_key="title")
+    kw_box = d.get("keywords") or {}
+    keywords = kw_box.get("keywords") or kw_box.get("results") or []
+    imdb_id = _s(d.get("imdb_id")) or _s((d.get("external_ids") or {}).get("imdb_id"))
+    runtime = d.get("runtime")
+    return TmdbMovie(
+        tmdb_id=int(d["id"]),
+        title_en=_s(d.get("title")),
+        title_zh=_s(zh.get("name")),
+        original_title=_s(d.get("original_title")),
+        original_language=_s(d.get("original_language")),
+        release_date=_date(d.get("release_date")),
+        runtime_min=int(runtime) if isinstance(runtime, int) and runtime > 0 else None,
+        overview_en=_s(d.get("overview")),
+        overview_zh=_s(zh.get("overview")),
+        companies=[(c["id"], c.get("name") or "") for c in d.get("production_companies") or []],
+        genre_ids=[g["id"] for g in d.get("genres") or []],
+        keywords=[k["name"] for k in keywords if k.get("name")],
+        imdb_id=imdb_id,
+        vote_average=d.get("vote_average"),
+        vote_count=d.get("vote_count"),
+        poster_path=_s(d.get("poster_path")),
+        backdrop_path=_s(d.get("backdrop_path")),
+    )
+
+
 def parse_episode(e: dict[str, Any]) -> TmdbEpisode:
     return TmdbEpisode(
         number=int(e["episode_number"]),
@@ -203,14 +261,14 @@ def parse_episode(e: dict[str, Any]) -> TmdbEpisode:
     )
 
 
-def _zh_translation(d: dict[str, Any]) -> dict[str, Any]:
+def _zh_translation(d: dict[str, Any], *, title_key: str = "name") -> dict[str, Any]:
     items = (d.get("translations") or {}).get("translations") or []
     zh = {t.get("iso_3166_1"): t.get("data") or {} for t in items if t.get("iso_639_1") == "zh"}
     name = next(
         (
-            _s((zh.get(r) or {}).get("name"))
+            _s((zh.get(r) or {}).get(title_key))
             for r in _ZH_REGIONS
-            if _s((zh.get(r) or {}).get("name"))
+            if _s((zh.get(r) or {}).get(title_key))
         ),
         None,
     )

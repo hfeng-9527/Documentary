@@ -457,6 +457,13 @@ def sync_jellyfin_cmd(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="只读拉取并演练匹配，列出变更明细，不写数据库")
     ] = False,
+    import_missing_docs: Annotated[
+        bool,
+        typer.Option(
+            "--import-missing-docs",
+            help="把 Jellyfin 内带“纪录”标签且有 TMDB ID 的库外长片/剧集从 TMDB 自动建档入库",
+        ),
+    ] = False,
     save_snapshot: Annotated[
         Path | None, typer.Option("--save-snapshot", help="将拉取到的原始条目另存为离线快照 JSON")
     ] = None,
@@ -464,11 +471,19 @@ def sync_jellyfin_cmd(
         Path | None, typer.Option("--from-snapshot", help="从本地快照 JSON 离线回放（不连网）")
     ] = None,
 ) -> None:
-    """只读同步家庭 Jellyfin 媒体库：按 TMDB/IMDb 精确编号对齐入库状态与中文译名。"""
+    """只读同步家庭 Jellyfin 媒体库：按 TMDB/IMDb/YouTube 精确编号对齐入库状态与中文译名。"""
     from documentary.core.http import SourceError
     from documentary.pipeline.jellyfin import sync_jellyfin
 
     settings = _settings()
+    catalog = None
+    if import_missing_docs:
+        try:
+            catalog = load_catalog(settings.config_dir)
+        except ConfigError as e:
+            for line in e.lines:
+                typer.secho(f"✗ {line}", fg="red", err=True)
+            raise typer.Exit(1) from None
     if not db_status(settings).up_to_date:
         typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
         raise typer.Exit(1)
@@ -476,6 +491,7 @@ def sync_jellyfin_cmd(
     engine = make_engine(settings)
     params = {
         "dry_run": dry_run,
+        "import_missing_docs": import_missing_docs,
         "from_snapshot": str(from_snapshot) if from_snapshot else None,
         "save_snapshot": str(save_snapshot) if save_snapshot else None,
     }
@@ -485,6 +501,8 @@ def sync_jellyfin_cmd(
                 engine,
                 settings,
                 dry_run=True,
+                import_missing_docs=import_missing_docs,
+                catalog=catalog,
                 save_snapshot_path=save_snapshot,
                 from_snapshot_path=from_snapshot,
                 progress=typer.echo,
@@ -496,6 +514,8 @@ def sync_jellyfin_cmd(
                         engine,
                         settings,
                         dry_run=False,
+                        import_missing_docs=import_missing_docs,
+                        catalog=catalog,
                         run_id=run.id,
                         save_snapshot_path=save_snapshot,
                         from_snapshot_path=from_snapshot,
@@ -533,6 +553,12 @@ def _print_jellyfin(res) -> None:
         if len(res.previews) > 40:
             typer.echo(f"  … 其余 {len(res.previews) - 40} 条省略")
 
+    if res.imported_labels:
+        verb = "预计建档" if res.dry_run else "已建档"
+        typer.echo(f"\n—— Jellyfin 已有纪录片自动建档（{verb} {len(res.imported_labels)} 部）——")
+        for lab in res.imported_labels:
+            typer.echo(f"  + {lab}")
+
     if res.unmatched_names:
         typer.echo(f"\n—— 无编号待处理条目（顶层 {len(res.unmatched_names)} 条，展示前 20 条）——")
         for name in res.unmatched_names[:20]:
@@ -543,8 +569,15 @@ def _print_jellyfin(res) -> None:
         for lab in res.reverted_labels[:20]:
             typer.echo(f"  · {lab}")
 
+    import_note = (
+        f"  自动建档：长片 {res.imported_films} / 剧集 {res.imported_series}"
+        f"（TMDB 请求 {res.tmdb_requests} 次）\n"
+        if (res.imported_films or res.imported_series)
+        else ""
+    )
     typer.echo(
         f"\n汇总（请求 {res.requests} 次，拉取 {res.fetched} 条）：\n"
+        f"{import_note}"
         f"  精确命中：作品 {res.matched_titles} / 季 {res.matched_seasons}"
         f" / 集 {res.matched_episodes}（复用手工绑定 {res.manual_reused}）\n"
         f"  状态变更：自动收录 {res.promoted_included} / 新增已入库 {res.library_marked_have}"
