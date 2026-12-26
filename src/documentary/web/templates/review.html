@@ -1,25 +1,26 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, rating, source_badge, theme_tags %}
+{% from "_macros.html" import en_subtitle, poster, rating, source_badge, theme_tags %}
 {% block title %}审核 · 纪录片跟踪{% endblock %}
 
 {% block rail %}
-<div class="rail">
+<div class="rail{% if rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q %} rail-mobile-open{% endif %}">
   <div class="wrap rail-in">
-    <div class="rail-row">
+    <div class="rail-row rail-primary-row">
       <span class="rail-lab">来源</span>
       <a class="chip {% if not rf.source %}on{% endif %}" href="/review?{{ rf.query_string(source='', page=1) }}">全部 {{ review_page.all_pending }}</a>
       {% for src_key, src_label, src_cnt in review_page.source_options %}
         <a class="chip {% if rf.source == src_key %}on{% endif %}" href="/review?{{ rf.query_string(source='' if rf.source == src_key else src_key, page=1) }}">{{ src_label }} {{ src_cnt }}</a>
       {% endfor %}
+      <button type="button" class="chip rail-mobile-toggle" onclick="toggleMobileRail(this)" aria-expanded="{{ 'true' if (rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q) else 'false' }}">{{ "收起筛选 ▲" if (rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q) else "展开筛选 ▼" }}</button>
     </div>
+    <div class="rail-collapsible">
     <div class="rail-row">
       <span class="rail-lab">建议</span>
       <a class="chip {% if not rf.suggestion %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='', page=1) }}">全部</a>
       {% for sk, slabel in REVIEW_SUGGESTIONS.items() %}
         <a class="chip {% if rf.suggestion == sk %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='' if rf.suggestion == sk else sk, page=1) }}">{{ slabel }} {{ review_page.suggestion_counts.get(sk, 0) }}</a>
       {% endfor %}
-    </div>
-    <div class="rail-row">
+      <span class="rail-sep" aria-hidden="true"></span>
       <span class="rail-lab">主题</span>
       <a class="chip {% if not rf.theme %}on{% endif %}" href="/review?{{ rf.query_string(theme='', page=1) }}">全部</a>
       {% for th in top_themes %}
@@ -49,6 +50,7 @@
       {% endif %}
       <span class="rail-count">匹配 <b>{{ total }}</b> 条</span>
     </form>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -77,25 +79,38 @@
 <section class="card group">
   <div class="group-head">
     <h2>{{ g.group_label }}
-      <small class="muted">{{ g.total }} 条{% if g.total > g.items|length %}（本页 {{ g.items|length }} 条）{% endif %}：建议收录 {{ g.n_include }}、建议排除 {{ g.n_exclude }}、需人工 {{ g.n_manual }}</small>
+      <small class="muted">{{ "当前筛选 " if g.is_filtered else "" }}{{ g.total }} 条{% if g.total > g.items|length %}（本页 {{ g.items|length }} 条）{% endif %}：建议收录 {{ g.n_include }}、建议排除 {{ g.n_exclude }}、需人工 {{ g.n_manual }}</small>
     </h2>
+    {% set scope_txt = "当前筛选下的" if g.is_filtered else "这一组" %}
     <div class="groupbtns">
       {% if g.n_exclude > 0 %}
-      <form method="post" action="/review-group" onsubmit="return confirm('仅把这一组中「建议排除」的 {{ g.n_exclude }} 条设为排除，其余全部保留待审。继续？')">
+      <form method="post" action="/review-group" onsubmit="return confirm('仅把{{ scope_txt }}「建议排除」的 {{ g.n_exclude }} 条设为排除，其余全部保留待审。继续？')">
         <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
         <input type="hidden" name="channel_id" value="{{ channel.id if channel else '' }}">
+        {% if rf.suggestion %}<input type="hidden" name="suggestion" value="{{ rf.suggestion }}">{% endif %}
+        {% if rf.theme %}<input type="hidden" name="theme" value="{{ rf.theme }}">{% endif %}
+        {% if rf.year_from %}<input type="hidden" name="year_from" value="{{ rf.year_from }}">{% endif %}
+        {% if rf.q %}<input type="hidden" name="q" value="{{ rf.q }}">{% endif %}
         <button name="mode" value="exclude_suggested" class="bad">只排建议排除（{{ g.n_exclude }}）</button>
       </form>
       {% endif %}
-      <form method="post" action="/review-group" onsubmit="return confirm('把这一组全部 {{ g.total }} 条收录？')">
+      <form method="post" action="/review-group" onsubmit="return confirm('把{{ scope_txt }}全部 {{ g.total }} 条收录？')">
         <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
         <input type="hidden" name="channel_id" value="{{ channel.id if channel else '' }}">
-        <button name="mode" value="all" class="ok">全部收录</button>
+        {% if rf.suggestion %}<input type="hidden" name="suggestion" value="{{ rf.suggestion }}">{% endif %}
+        {% if rf.theme %}<input type="hidden" name="theme" value="{{ rf.theme }}">{% endif %}
+        {% if rf.year_from %}<input type="hidden" name="year_from" value="{{ rf.year_from }}">{% endif %}
+        {% if rf.q %}<input type="hidden" name="q" value="{{ rf.q }}">{% endif %}
+        <button name="mode" value="all" class="ok">全部收录（{{ g.total }}）</button>
       </form>
-      <form method="post" action="/review-group" onsubmit="return confirm('建议收录的收录、建议排除的排除，需人工的留下（作用于这一组全部 {{ g.total }} 条）。继续？')">
+      <form method="post" action="/review-group" onsubmit="return confirm('建议收录的收录、建议排除的排除，需人工的留下（作用于{{ scope_txt }}全部 {{ g.total }} 条）。继续？')">
         <input type="hidden" name="brand_id" value="{{ brand.id if brand else '' }}">
         <input type="hidden" name="channel_id" value="{{ channel.id if channel else '' }}">
-        <button name="mode" value="suggested">按建议处理</button>
+        {% if rf.suggestion %}<input type="hidden" name="suggestion" value="{{ rf.suggestion }}">{% endif %}
+        {% if rf.theme %}<input type="hidden" name="theme" value="{{ rf.theme }}">{% endif %}
+        {% if rf.year_from %}<input type="hidden" name="year_from" value="{{ rf.year_from }}">{% endif %}
+        {% if rf.q %}<input type="hidden" name="q" value="{{ rf.q }}">{% endif %}
+        <button name="mode" value="suggested">按建议处理（{{ g.total }}）</button>
       </form>
     </div>
   </div>
@@ -105,7 +120,7 @@
     <a class="cover-link" href="/title/{{ t.id }}{% if rctx_str %}?{{ rctx_str }}{% endif %}">{{ poster(t) }}</a>
     <div class="body">
       <h3><a href="/title/{{ t.id }}{% if rctx_str %}?{{ rctx_str }}{% endif %}">{{ t.display_title }}</a>
-        {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<span class="en-sub">{{ t.title_en }}</span>{% endif %}</h3>
+        {{ en_subtitle(t.title_zh, t.title_en) }}</h3>
       <div class="meta">
         <span class="yr">{{ t.year or "—" }}</span>
         {{ source_badge(t) }}

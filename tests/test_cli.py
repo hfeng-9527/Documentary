@@ -13,7 +13,7 @@ def _use(monkeypatch, settings):
 def test_version():
     result = runner.invoke(cli.app, ["version"])
     assert result.exit_code == 0
-    assert result.output.strip() == __version__ == "0.3.2"
+    assert result.output.strip() == __version__ == "0.3.3"
 
 
 def test_check_config_records_run(monkeypatch, settings):
@@ -83,20 +83,20 @@ def test_discover_dry_run_then_real(monkeypatch, tmdb_settings):
 
     result = runner.invoke(cli.app, ["discover", "--source", "tmdb", "--dry-run"])
     assert result.exit_code == 0, result.output
-    assert "会新增 14 条" in result.output and "dry-run：没有写数据库" in result.output
+    assert "会新增 18 条" in result.output and "dry-run：没有写数据库" in result.output
     assert "Small Town Murders" in result.output and "建议排除" in result.output
     engine = make_engine(tmdb_settings)
     assert recent_runs(engine) == []  # dry-run 不记运行记录
 
     result = runner.invoke(cli.app, ["discover", "--source", "all"])
     assert result.exit_code == 0, result.output
-    assert "合计新增 19 条" in result.output and "✓ 完成" in result.output
+    assert "合计新增 23 条" in result.output and "✓ 完成" in result.output
     result = runner.invoke(cli.app, ["discover", "--brand", "UK-2"])
     assert "合计新增 0 条" in result.output
     runs = recent_runs(engine)
     engine.dispose()
     assert [(r.task, r.status) for r in runs] == [("discover", "success")] * 2
-    assert runs[1].stats["new"] == 19 and runs[1].stats["targets"]["brand:US-5"]["new"] == 5
+    assert runs[1].stats["new"] == 23 and runs[1].stats["targets"]["brand:US-5"]["new"] == 5
 
 
 def test_discover_bad_key(monkeypatch, tmdb_settings):

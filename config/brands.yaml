@@ -14,7 +14,7 @@
 
 brands:
   - code: UK-2
-    name: BBC Natural History Unit / BBC Earth
+    name: BBC Earth
     start_year: 2010          # 经典回补到 2006，见 includes.yaml
     tmdb_networks: [6852]     # BBC Earth 频道（Planet Earth II 等标的播出方）
     tmdb_companies: [9050]    # BBC Studios Natural History Unit（Planet Earth III、Frozen Planet II 等）
@@ -26,9 +26,9 @@ brands:
     pilot: true
 
   - code: UK-1
-    name: BBC Two / Four
+    name: BBC
     start_year: 2010
-    tmdb_networks: [332, 100]  # 332 = BBC Two，100 = BBC Four（覆盖科学/历史主持人系列）
+    tmdb_networks: [4, 332, 100]  # 4 = BBC One，332 = BBC Two，100 = BBC Four（统一合并为 BBC）
     tmdb_companies: []
     default_themes: []
     notes: Storyville 只收符合主题的

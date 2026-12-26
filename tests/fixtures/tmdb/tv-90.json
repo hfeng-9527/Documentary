@@ -1,0 +1,30 @@
+{
+  "id": 90,
+  "name": "Mayday",
+  "original_name": "Mayday",
+  "original_language": "en",
+  "first_air_date": "2003-09-03",
+  "overview": "Investigating air crashes to understand aviation safety improvements.",
+  "genres": [{ "id": 99, "name": "Documentary" }],
+  "networks": [{ "id": 43, "name": "National Geographic" }],
+  "production_companies": [],
+  "keywords": { "results": [{ "id": 1004, "name": "aviation" }] },
+  "external_ids": { "imdb_id": "tt0386950" },
+  "translations": {
+    "translations": [
+      {
+        "iso_3166_1": "CN",
+        "iso_639_1": "zh",
+        "data": { "name": "空中浩劫", "overview": "还原重大航空事故调查与航空安全演进。" }
+      }
+    ]
+  },
+  "vote_average": 8.2,
+  "vote_count": 300,
+  "poster_path": "/mayday.jpg",
+  "seasons": [
+    { "id": 9001, "season_number": 1, "air_date": "2003-09-03", "episode_count": 6, "name": "Season 1", "overview": "" },
+    { "id": 9010, "season_number": 10, "air_date": "2011-02-27", "episode_count": 1, "name": "Season 10", "overview": "" }
+  ],
+  "next_episode_to_air": null
+}

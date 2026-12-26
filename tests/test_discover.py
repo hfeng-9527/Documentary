@@ -54,12 +54,16 @@ def test_full_run(env, tmdb_settings):
     result = run()
     assert result.status == "success", [t.error for t in result.targets]
     keys = [t.key for t in result.targets]
-    # 重点栏目在前，品牌在后；v0.2 收口为 4 栏目 + 3 品牌
+    # 重点栏目在前，品牌在后；v0.3.3 为 8 栏目（含 4 部工程续播系列）+ 3 品牌
     assert keys == [
         "series:nova",
         "series:horizon",
         "series:inside-the-factory",
         "series:how-its-made",
+        "series:megafactories",
+        "series:megastructures",
+        "series:engineering-connections",
+        "series:air-crash-investigation",
         "brand:UK-2",
         "brand:UK-1",
         "brand:US-5",
@@ -120,7 +124,7 @@ def test_full_run(env, tmdb_settings):
         assert [(e.old_value, e.new_value, e.actor) for e in events] == [
             (None, "included", "system")
         ]
-        assert s.scalar(select(func.count()).select_from(SourceCheckpoint)) == 7
+        assert s.scalar(select(func.count()).select_from(SourceCheckpoint)) == 11
 
     with RawStore(tmdb_settings.raw_db_path) as raw:
         assert raw.get("tmdb", "tv", "68595")["name"] == "Planet Earth II"
@@ -159,7 +163,7 @@ def test_second_run_adds_nothing(env):
 def test_dry_run_writes_nothing(env, tmdb_settings):
     engine, fake, run = env
     result = run(dry_run=True)
-    assert result.dry_run and sum(len(t.new) for t in result.targets) == 14
+    assert result.dry_run and sum(len(t.new) for t in result.targets) == 18
     with Session(engine) as s:
         assert s.scalar(select(func.count()).select_from(Title)) == 0
         assert s.scalar(select(func.count()).select_from(SourceCheckpoint)) == 0

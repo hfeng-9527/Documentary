@@ -72,9 +72,14 @@ def set_themes(s: Session, title: Title, keys: list[str]) -> None:
 
 
 def apply_group(
-    s: Session, brand_id: int | None, mode: str, *, channel_id: int | None = None
+    s: Session,
+    brand_id: int | None,
+    mode: str,
+    *,
+    channel_id: int | None = None,
+    title_ids: list[int] | None = None,
 ) -> dict[str, int]:
-    """整组处理一个品牌或 YouTube 频道的待审核条目。
+    """整组处理一个品牌或 YouTube 频道的待审核条目（传入 title_ids 时仅作用于当前筛选子集）。
 
     mode：
     - all：全部收录
@@ -82,7 +87,11 @@ def apply_group(
     - exclude_suggested：仅排除建议排除的条目，其余全部保留待审
     """
     q = select(Title).where(Title.tracking_status == PENDING)
-    if channel_id is not None:
+    if title_ids is not None:
+        if not title_ids:
+            return {"included": 0, "excluded": 0, "left": 0}
+        q = q.where(Title.id.in_(title_ids))
+    elif channel_id is not None:
         q = q.where(Title.channel_id == channel_id)
     elif brand_id is not None:
         q = q.where(Title.brand_id == brand_id)

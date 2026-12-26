@@ -1,38 +1,81 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, source_badge, theme_tags, tracking_badge %}
+{% from "_macros.html" import en_subtitle, episode_still, poster, rating, source_badge, theme_tags, tracking_badge %}
 {% block title %}搜索 {{ q }} · 纪录片跟踪{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>搜索{% if q %} “{{ q }}” <small class="muted">{{ results|length }} 条</small>{% endif %}</h1>
+  <h1>搜索{% if q %} “{{ q }}” <small class="muted">作品 {{ results|length }} 部{% if ep_results %} · 单集 {{ ep_results|length }} 集{% endif %}</small>{% endif %}</h1>
 </div>
 {% if not q %}
-  <p class="card empty">在右上角输入中文或英文标题搜索。</p>
-{% elif not results %}
-  <p class="card empty">没找到标题包含 “{{ q }}” 的作品。</p>
+  <p class="card empty">在右上角输入中文或英文标题搜索作品与单集。</p>
+{% elif not results and not ep_results %}
+  <p class="card empty">没找到包含 “{{ q }}” 的作品或单集。</p>
 {% else %}
-<div class="rows">
-{% for t in results %}
-  <article class="item catalog-item">
-    <a class="cover-link" href="/title/{{ t.id }}">{{ poster(t, "poster small") }}</a>
-    <div class="body">
-      <h3><a href="/title/{{ t.id }}">{{ t.display_title }}</a>
-        {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<span class="en-sub">{{ t.title_en }}</span>{% endif %}
-        {{ tracking_badge(t.tracking_status) }}</h3>
-      <div class="meta">
-        <span class="yr">{{ t.year or "—" }}</span>
-        {{ source_badge(t) }}
-        {% if t.seasons %}· {{ t.seasons|length }} 季{% endif %}
-        {{ theme_tags(t) }}
+  {% if results %}
+  <div class="search-section-head">
+    <h2>匹配作品 <small class="muted">{{ results|length }} 部</small></h2>
+  </div>
+  <div class="rows">
+  {% for t in results %}
+    <article class="item catalog-item">
+      <a class="cover-link" href="/title/{{ t.id }}">{{ poster(t, "poster small", fallback_still=stills.get(t.id)) }}</a>
+      <div class="body">
+        <h3><a href="/title/{{ t.id }}">{{ t.display_title }}</a>
+          {{ en_subtitle(t.title_zh, t.title_en) }}
+          {{ tracking_badge(t.tracking_status) }}</h3>
+        <div class="meta">
+          <span class="yr">{{ t.year or "—" }}</span>
+          {{ source_badge(t) }}
+          {% if t.seasons %}<span class="meta-item">{{ t.seasons|length }} 季</span>{% endif %}
+          {{ rating(ratings.get(t.id), t.youtube_video) }}
+          {{ theme_tags(t) }}
+        </div>
+        {% if t.display_overview %}<p class="excerpt">{{ t.display_overview }}</p>{% endif %}
+        <div class="item-mark">
+          {% set lib = libs[t.id] %}{% set detail_qs = "" %}{% set show_copy = False %}{% include "_card_actions.html" %}
+        </div>
       </div>
-      {% if t.display_overview %}<p class="excerpt">{{ t.display_overview }}</p>{% endif %}
-      <div class="card-actions-right" style="margin-top:.35rem">
-        <button type="button" class="btn-sm btn-ghost"
-                hx-get="/title/{{ t.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">快速预览</button>
-        <a class="btn-sm btn-ghost" href="/title/{{ t.id }}">详情 →</a>
+    </article>
+  {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if ep_results %}
+  <div class="search-section-head" style="margin-top:1.5rem;">
+    <h2>匹配单集 <small class="muted">{{ ep_results|length }} 集（点剧照或标题可打开单集抽屉）</small></h2>
+  </div>
+  <div class="ep-cards">
+  {% for ep in ep_results %}{% set se = ep.season %}{% set t = se.title %}
+    <article class="ep-card">
+      <a class="ep-still-link" href="/episode/{{ ep.id }}"
+         hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
+         title="查看本集详情">
+        {{ episode_still(ep, se, t, show_season=True) }}
+      </a>
+      <div class="ep-card-body">
+        <div class="ep-card-head">
+          <div class="ep-title">
+            <a class="ep-title-link" href="/episode/{{ ep.id }}"
+               hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">
+              {{ ep.display_name }}
+            </a>
+            {{ en_subtitle(ep.name_zh, ep.name_en) }}
+          </div>
+          <span class="muted ep-date">
+            <a href="/title/{{ t.id }}">{{ t.display_title }}</a> · S{{ "%02d"|format(se.season_number) }}E{{ "%02d"|format(ep.episode_number) }}{% if ep.air_date %} · {{ ep.air_date }}{% endif %}
+          </span>
+        </div>
+        {% if ep.display_overview %}<p class="ep-ov">{{ ep.display_overview }}</p>{% endif %}
+        <div class="ep-card-foot">
+          <div class="ep-tags-row">
+            {% for et in ep.themes %}<span class="tag theme">{{ et.theme.name }}</span>{% endfor %}
+            {% if ep.library_status %}<span class="libsum l-{{ ep.library_status }}">{{ LIBRARY_ZH.get(ep.library_status, ep.library_status) }}</span>{% endif %}
+          </div>
+          <a class="btn-sm btn-ghost" href="/episode/{{ ep.id }}">独立页 →</a>
+        </div>
       </div>
-    </div>
-  </article>
-{% endfor %}
-</div>
+    </article>
+  {% endfor %}
+  </div>
+  {% endif %}
 {% endif %}
 {% endblock %}

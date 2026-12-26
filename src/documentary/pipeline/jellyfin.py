@@ -82,6 +82,7 @@ class JellyfinSyncResult:
     promoted_included: int = 0
     library_marked_have: int = 0
     library_reverted_missing: int = 0
+    partial_seasons: int = 0
     zh_titles_updated: int = 0
     zh_episodes_updated: int = 0
     unmatched_items: int = 0
@@ -110,6 +111,7 @@ class JellyfinSyncResult:
             "promoted_included": self.promoted_included,
             "library_marked_have": self.library_marked_have,
             "library_reverted_missing": self.library_reverted_missing,
+            "partial_seasons": self.partial_seasons,
             "zh_titles_updated": self.zh_titles_updated,
             "zh_episodes_updated": self.zh_episodes_updated,
             "unmatched_items": self.unmatched_items,
@@ -640,6 +642,10 @@ def _reconcile(
     have_title_ids: set[int] = set()
     have_season_ids: set[int] = set()
     have_episode_ids: set[int] = set()
+    # 普通剧按季统计本轮实际命中的独立 Jellyfin 单集数，避免半残季被误标成整季已入库
+    season_matched_directly: set[int] = set()
+    season_matched_jf_episodes: dict[int, set[str]] = {}
+    partial_season_ids: set[int] = set()
     title_zh_sources: dict[int, JellyfinMediaItem] = {}
     episode_zh_sources: dict[int, JellyfinMediaItem] = {}
     preview_map: dict[tuple[str, int], MatchPreview] = {}
@@ -731,7 +737,7 @@ def _reconcile(
                 t = titles_by_id[se.title_id]
                 hit_title_ids.add(t.id)
                 if not t.per_episode:
-                    have_season_ids.add(se.id)
+                    season_matched_directly.add(se.id)
                 _upsert_jf_ref(item.jellyfin_id, "season", se.id, "manual")
                 result.matched_seasons += 1
             continue
@@ -763,7 +769,7 @@ def _reconcile(
             t = titles_by_id[matched_se.title_id]
             hit_title_ids.add(t.id)
             if not t.per_episode:
-                have_season_ids.add(matched_se.id)
+                season_matched_directly.add(matched_se.id)
             result.matched_seasons += 1
             preview_map[("season", matched_se.id)] = MatchPreview(
                 jf_name=item.name,
@@ -801,7 +807,7 @@ def _reconcile(
                 if t.per_episode:
                     have_episode_ids.add(ep.id)
                 else:
-                    have_season_ids.add(se.id)
+                    season_matched_jf_episodes.setdefault(se.id, set()).add(item.jellyfin_id)
                 episode_zh_sources[ep.id] = item
                 _upsert_jf_ref(item.jellyfin_id, "episode", ep.id, "manual")
                 result.matched_episodes += 1
@@ -810,7 +816,7 @@ def _reconcile(
                 t = titles_by_id[se.title_id]
                 hit_title_ids.add(t.id)
                 if not t.per_episode:
-                    have_season_ids.add(se.id)
+                    season_matched_jf_episodes.setdefault(se.id, set()).add(item.jellyfin_id)
                 _upsert_jf_ref(item.jellyfin_id, "season", se.id, "manual")
                 result.matched_seasons += 1
             continue
@@ -860,7 +866,7 @@ def _reconcile(
             if t.per_episode:
                 have_episode_ids.add(matched_ep.id)
             else:
-                have_season_ids.add(se.id)
+                season_matched_jf_episodes.setdefault(se.id, set()).add(item.jellyfin_id)
             episode_zh_sources[matched_ep.id] = item
             result.matched_episodes += 1
             preview_map[("episode", matched_ep.id)] = MatchPreview(
@@ -879,7 +885,9 @@ def _reconcile(
             t = titles_by_id[matched_se_fallback.title_id]
             hit_title_ids.add(t.id)
             if not t.per_episode:
-                have_season_ids.add(matched_se_fallback.id)
+                season_matched_jf_episodes.setdefault(matched_se_fallback.id, set()).add(
+                    item.jellyfin_id
+                )
                 if ("season", matched_se_fallback.id) not in preview_map:
                     preview_map[("season", matched_se_fallback.id)] = MatchPreview(
                         jf_name=item.name,
@@ -904,6 +912,25 @@ def _reconcile(
             else:
                 row.match_method = None
                 result.unmatched_items += 1
+
+    # 2.5 普通剧按季判定整季已入库 vs 半残季（v0.3.3：防止 3/6 集或 2/10 集被误标成整季已入库）
+    for sid in season_matched_directly | set(season_matched_jf_episodes):
+        se = seasons_by_id.get(sid)
+        if se is None:
+            continue
+        t = titles_by_id.get(se.title_id)
+        if t is None or t.per_episode:
+            continue
+        ep_hits = len(season_matched_jf_episodes.get(sid, ()))
+        expected = se.episode_count or len(se.episodes) or 0
+        if ep_hits > 0:
+            if expected > 0 and ep_hits < expected:
+                partial_season_ids.add(sid)
+            else:
+                have_season_ids.add(sid)
+        elif sid in season_matched_directly:
+            have_season_ids.add(sid)
+    result.partial_seasons = len(partial_season_ids)
 
     # 3. 标记本轮未再出现的旧缓存项
     for jf_id, row in existing_jf.items():
@@ -994,12 +1021,15 @@ def _reconcile(
             se.library_status == HAVE
             and sid not in have_season_ids
             and latest_lib_actor.get(("season", sid)) == JELLYFIN_ACTOR
-            and set_library(
-                s, se, MISSING, actor=JELLYFIN_ACTOR, reason="Jellyfin 库中已移除", run_id=run_id
-            )
         ):
-            result.library_reverted_missing += 1
-            result.reverted_labels.append(f"{t.display_title} S{se.season_number:02d}")
+            revert_reason = (
+                "Jellyfin 仅入库部分分集" if sid in partial_season_ids else "Jellyfin 库中已移除"
+            )
+            if set_library(
+                s, se, MISSING, actor=JELLYFIN_ACTOR, reason=revert_reason, run_id=run_id
+            ):
+                result.library_reverted_missing += 1
+                result.reverted_labels.append(f"{t.display_title} S{se.season_number:02d}")
 
     for eid, ep in episodes_by_id.items():
         se = seasons_by_id[ep.season_id]

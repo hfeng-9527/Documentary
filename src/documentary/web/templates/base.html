@@ -23,7 +23,7 @@
         <a href="/" class="{% if nav_path == '/' %}on{% endif %}">概览</a>
       </nav>
       <form class="search" action="/search" method="get">
-        <input type="search" name="q" placeholder="搜中英文标题" value="{{ q|default('') }}" aria-label="搜索">
+        <input type="search" name="q" placeholder="搜作品或单集" value="{{ q|default('') }}" aria-label="搜索">
       </form>
     </div>
   </header>
@@ -35,13 +35,23 @@
   <div id="drawer-backdrop" class="drawer-backdrop" hidden onclick="closeDrawer()"></div>
   <aside id="drawer" class="drawer" aria-label="快速预览" hidden>
     <div class="drawer-top">
-      <span class="muted">快速预览与顺手审核</span>
+      <span id="drawer-title" class="muted">快速预览与顺手审核</span>
       <button type="button" class="drawer-close" onclick="closeDrawer()" aria-label="关闭">✕ 关闭</button>
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
 
   <script>
+    window._docDrawerDirty = false;
+    (function() {
+      var savedY = sessionStorage.getItem('doc_restore_scroll');
+      if (savedY !== null) {
+        sessionStorage.removeItem('doc_restore_scroll');
+        window.addEventListener('DOMContentLoaded', function() {
+          window.scrollTo(0, parseInt(savedY, 10) || 0);
+        });
+      }
+    })();
     function openDrawer() {
       var d = document.getElementById('drawer');
       var b = document.getElementById('drawer-backdrop');
@@ -59,12 +69,56 @@
         b.hidden = true;
         document.body.classList.remove('drawer-open');
       }
+      if (window._docDrawerDirty) {
+        window._docDrawerDirty = false;
+        sessionStorage.setItem('doc_restore_scroll', String(window.scrollY || 0));
+        window.location.reload();
+      }
+    }
+    function copySearchTerm(btn) {
+      var text = btn.getAttribute('data-copy') || '';
+      if (!text) return;
+      var done = function() {
+        var old = btn.textContent;
+        btn.textContent = '✓ 已复制';
+        setTimeout(function() { btn.textContent = old; }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(done);
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(ta);
+        done();
+      }
+    }
+    function toggleMobileRail(btn) {
+      var rail = btn.closest('.rail');
+      if (!rail) return;
+      var open = rail.classList.toggle('rail-mobile-open');
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      btn.textContent = open ? '收起筛选 ▲' : '展开筛选 ▼';
     }
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape') closeDrawer();
     });
+    document.addEventListener('doc-drawer-mutated', function() {
+      window._docDrawerDirty = true;
+    });
     document.addEventListener('htmx:afterSwap', function(e) {
       if (e.detail && e.detail.target && e.detail.target.id === 'drawer-body') {
+        var body = e.detail.target;
+        var inner = body.querySelector('[data-drawer-title]');
+        var titleEl = document.getElementById('drawer-title');
+        if (titleEl) {
+          titleEl.textContent = inner ? inner.getAttribute('data-drawer-title') : '快速预览与顺手审核';
+        }
+        body.scrollTop = 0;
         openDrawer();
       }
     });

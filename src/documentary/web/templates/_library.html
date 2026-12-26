@@ -1,4 +1,4 @@
-{% from "_macros.html" import episode_still, lib_buttons, season_poster %}
+{% from "_macros.html" import en_subtitle, episode_still, lib_buttons, season_poster %}
 <section class="card" id="library">
   <div class="section-head">
     <h2>
@@ -56,8 +56,14 @@
         <strong>全 {{ se.episode_count or x.total or "—" }} 集</strong>
         {% if se.subtitle %}<span class="muted">· {{ se.subtitle }}</span>{% endif %}
         {% if se.air_date %}<span class="muted">· 首播 {{ se.air_date }}</span>{% endif %}
-        {% if jf_info and jf_info.episode_count_by_season.get(se.id) %}
-          <span class="tag t-included">Jellyfin 已入库 {{ jf_info.episode_count_by_season[se.id] }} 集</span>
+        {% set jf_cnt = jf_info.episode_count_by_season.get(se.id, 0) if jf_info else 0 %}
+        {% set exp_cnt = se.episode_count or x.total or 0 %}
+        {% if jf_cnt %}
+          {% if exp_cnt and jf_cnt < exp_cnt and se.library_status != 'have' %}
+            <span class="tag t-pending">Jellyfin 部分入库 {{ jf_cnt }}/{{ exp_cnt }} 集</span>
+          {% else %}
+            <span class="tag t-included">Jellyfin 已入库 {{ jf_cnt }} 集</span>
+          {% endif %}
         {% endif %}
       </div>
       {% if t.tracking_status == "included" %}
@@ -85,7 +91,7 @@
                   <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
                   {{ ep.display_name }}
                 </a>
-                {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                {{ en_subtitle(ep.name_zh, ep.name_en) }}
                 {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">{{ ep.air_date or "" }}{% if ep.runtime_min %} · {{ ep.runtime_min }}m{% endif %}</span>
@@ -121,8 +127,14 @@
             <div class="season-title">第 {{ se.season_number }} 季</div>
             {% if se.subtitle %}<div class="season-sub muted">{{ se.subtitle }}</div>{% endif %}
             <div class="season-sub muted">{{ se.air_date.year if se.air_date else "—" }} · {{ se.episode_count or x.total or "—" }} 集</div>
-            {% if t.tracking_status == "included" and se.library_status %}
-              <span class="season-lib-dot l-{{ se.library_status }}">{{ LIBRARY_ZH[se.library_status] }}</span>
+            {% if t.tracking_status == "included" %}
+              {% set se_jf_cnt = jf_info.episode_count_by_season.get(se.id, 0) if jf_info else 0 %}
+              {% set se_exp_cnt = se.episode_count or x.total or 0 %}
+              {% if se.library_status != 'have' and se_jf_cnt and se_exp_cnt and se_jf_cnt < se_exp_cnt %}
+                <span class="season-lib-dot l-partial">部分 {{ se_jf_cnt }}/{{ se_exp_cnt }} 集</span>
+              {% elif se.library_status %}
+                <span class="season-lib-dot l-{{ se.library_status }}">{{ LIBRARY_ZH[se.library_status] }}</span>
+              {% endif %}
             {% endif %}
           </div>
         </a>
@@ -136,8 +148,14 @@
           <strong>第 {{ se.season_number }} 季</strong>
           {% if se.subtitle %}<span class="muted">· {{ se.subtitle }}</span>{% endif %}
           <span class="muted">· {{ se.air_date or "—" }} · {{ se.episode_count or active_season.total or "—" }} 集</span>
-          {% if jf_info and jf_info.episode_count_by_season.get(se.id) %}
-            <span class="tag t-included">Jellyfin 已入库 {{ jf_info.episode_count_by_season[se.id] }} 集</span>
+          {% set jf_cnt = jf_info.episode_count_by_season.get(se.id, 0) if jf_info else 0 %}
+          {% set exp_cnt = se.episode_count or active_season.total or 0 %}
+          {% if jf_cnt %}
+            {% if exp_cnt and jf_cnt < exp_cnt and se.library_status != 'have' %}
+              <span class="tag t-pending">Jellyfin 部分入库 {{ jf_cnt }}/{{ exp_cnt }} 集</span>
+            {% else %}
+              <span class="tag t-included">Jellyfin 已入库 {{ jf_cnt }} 集</span>
+            {% endif %}
           {% endif %}
         </div>
       </summary>
@@ -170,7 +188,7 @@
                     <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
                     {{ ep.display_name }}
                   </a>
-                  {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                  {{ en_subtitle(ep.name_zh, ep.name_en) }}
                   {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
                 </div>
                 <span class="muted ep-date">{{ ep.air_date or "" }}{% if ep.runtime_min %} · {{ ep.runtime_min }}m{% endif %}</span>
@@ -195,7 +213,7 @@
     {% endif %}
 
   {% elif view != "season" %}
-    {# —— 形态 4A：长青栏目主视图（按内容主题单选芯片 + 去重分页 16:9 剧照单集流） —— #}
+    {# —— 形态 4A：长青栏目主视图（二级主题芯片：先 6 大类，选中再展细分 + 去重分页 16:9 剧照单集流） —— #}
     <div class="ep-rail">
       <div class="rail-row">
         <span class="rail-lab">题材</span>
@@ -203,14 +221,30 @@
            href="/title/{{ t.id }}?view=theme{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
            hx-get="/title/{{ t.id }}/library-panel?view=theme{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
            hx-target="#library" hx-swap="outerHTML">全部最新 <span class="chip-num">{{ ep_total_filtered }}</span></a>
-        {% for tkey, tname, tcnt in ep_theme_chips %}
-          {% set next_t = '' if ep_theme == tkey else tkey %}
-          <a class="chip {% if ep_theme == tkey %}on{% endif %}"
+        {% for pkey, pname, pcnt in ep_top_chips %}
+          {% set is_p_on = (ep_theme == pkey) or (ep_active_parent == pkey) %}
+          {% set next_t = '' if ep_theme == pkey else pkey %}
+          <a class="chip {% if is_p_on %}on{% endif %}"
              href="/title/{{ t.id }}?view=theme&ep_theme={{ next_t }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
              hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_theme={{ next_t }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
-             hx-target="#library" hx-swap="outerHTML">{{ tname }} <span class="chip-num">{{ tcnt }}</span></a>
+             hx-target="#library" hx-swap="outerHTML">{{ pname }} <span class="chip-num">{{ pcnt }}</span></a>
         {% endfor %}
       </div>
+      {% if ep_sub_chips %}
+      <div class="rail-row rail-sub">
+        <span class="rail-lab">细分</span>
+        <a class="chip {% if ep_theme == ep_active_parent %}on{% endif %}"
+           href="/title/{{ t.id }}?view=theme&ep_theme={{ ep_active_parent }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+           hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_theme={{ ep_active_parent }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+           hx-target="#library" hx-swap="outerHTML">本类全部</a>
+        {% for skey, sname, scnt in ep_sub_chips %}
+          <a class="chip {% if ep_theme == skey %}on{% endif %}"
+             href="/title/{{ t.id }}?view=theme&ep_theme={{ ep_active_parent if ep_theme == skey else skey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_theme={{ ep_active_parent if ep_theme == skey else skey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             hx-target="#library" hx-swap="outerHTML">{{ sname }} <span class="chip-num">{{ scnt }}</span></a>
+        {% endfor %}
+      </div>
+      {% endif %}
       <form class="rail-row rail-controls" method="get" action="/title/{{ t.id }}">
         <input type="hidden" name="view" value="theme">
         {% if ep_theme %}<input type="hidden" name="ep_theme" value="{{ ep_theme }}">{% endif %}
@@ -269,7 +303,7 @@
                    hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">
                   {{ ep.display_name }}
                 </a>
-                {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                {{ en_subtitle(ep.name_zh, ep.name_en) }}
                 {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">
@@ -375,7 +409,7 @@
                   <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
                   {{ ep.display_name }}
                 </a>
-                {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                {{ en_subtitle(ep.name_zh, ep.name_en) }}
                 {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">{{ ep.air_date or "" }}</span>

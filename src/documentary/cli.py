@@ -128,6 +128,10 @@ def discover(
     channel: Annotated[
         str | None, typer.Option(help="只跑某个 YouTube 频道，写简称，如 veritasium")
     ] = None,
+    full: Annotated[
+        bool,
+        typer.Option("--full", help="忽略品牌上次检查点，从起始年份全量回扫（已入库编号自动跳过）"),
+    ] = False,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="只抓取和初筛，列出会新增什么，不写数据库")
     ] = False,
@@ -175,6 +179,7 @@ def discover(
         "brand": brand,
         "series": series,
         "channel": channel,
+        "full": full,
         "dry_run": dry_run,
     }
     engine = make_engine(settings)
@@ -188,6 +193,7 @@ def discover(
                 catalog,
                 brand=brand,
                 series=series,
+                full=full,
                 dry_run=dry_run,
                 run_id=run_id,
                 progress=typer.echo,
@@ -286,6 +292,113 @@ def _print_discover(result) -> None:
         typer.secho("⚠ 部分失败：失败的品牌/栏目/频道下次从各自上次成功的时间继续", fg="yellow")
     else:
         typer.secho("✗ 失败", fg="red")
+
+
+@app.command("sync-includes")
+def sync_includes_cmd(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只抓取预览预计新增的经典作品，不写数据库")
+    ] = False,
+) -> None:
+    """导入 config/includes.yaml 中填好 TMDB 编号的经典纪录片并直接标为已收录。"""
+    from documentary.core.http import SourceError
+    from documentary.pipeline.discover import sync_includes
+
+    settings = _settings()
+    try:
+        catalog = load_catalog(settings.config_dir)
+    except ConfigError as e:
+        for line in e.lines:
+            typer.secho(f"✗ {line}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    if not db_status(settings).up_to_date:
+        typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
+        raise typer.Exit(1)
+
+    engine = make_engine(settings)
+    try:
+        if dry_run:
+            result = sync_includes(engine, settings, catalog, dry_run=True, progress=typer.echo)
+        else:
+            with record_run(engine, "sync-includes", params={"dry_run": False}) as run:
+                try:
+                    result = sync_includes(
+                        engine,
+                        settings,
+                        catalog,
+                        dry_run=False,
+                        run_id=run.id,
+                        progress=typer.echo,
+                    )
+                except SourceError as e:
+                    run.stats = {"fatal": str(e)}
+                    raise
+                run.stats = result.stats()
+                run.status = result.status
+    except SourceError as e:
+        typer.secho(f"✗ {e}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    finally:
+        engine.dispose()
+    _print_discover(result)
+    if result.status != "success":
+        raise typer.Exit(1)
+
+
+@app.command("sync-imdb")
+def sync_imdb_cmd(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只解析并统计命中数量，不写数据库")
+    ] = False,
+    from_file: Annotated[
+        Path | None, typer.Option("--from-file", help="从本地 title.ratings.tsv(.gz) 离线读取")
+    ] = None,
+) -> None:
+    """同步 IMDb 官方免费评分包（title.ratings.tsv.gz），为本库作品写入权威评分与票数。"""
+    from documentary.core.http import SourceError
+    from documentary.pipeline.imdb import sync_imdb_ratings
+
+    settings = _settings()
+    if not db_status(settings).up_to_date:
+        typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
+        raise typer.Exit(1)
+
+    engine = make_engine(settings)
+    params = {"dry_run": dry_run, "from_file": str(from_file) if from_file else None}
+    try:
+        if dry_run:
+            res = sync_imdb_ratings(
+                engine, settings, dry_run=True, from_file=from_file, progress=typer.echo
+            )
+        else:
+            with record_run(engine, "sync-imdb", params=params) as run:
+                try:
+                    res = sync_imdb_ratings(
+                        engine,
+                        settings,
+                        dry_run=False,
+                        from_file=from_file,
+                        progress=typer.echo,
+                    )
+                except SourceError as e:
+                    run.stats = {"fatal": str(e)}
+                    raise
+                run.stats = res.stats()
+    except SourceError as e:
+        typer.secho(f"✗ {e}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    finally:
+        engine.dispose()
+
+    typer.echo(
+        f"扫描 IMDb 数据包 {res.rows_scanned:,} 行；本库带 IMDb 编号 {res.titles_with_imdb} 部，"
+        f"命中 {res.matched} 部（新增 {res.created} / 更新 {res.updated} / 未变 {res.unchanged} / "
+        f"未命中 {res.unmatched}）。"
+    )
+    if dry_run:
+        typer.secho("dry-run：没有写数据库", fg="yellow")
+    else:
+        typer.secho("✓ IMDb 评分同步完成", fg="green")
 
 
 @app.command("reclassify-episodes")
@@ -575,13 +688,14 @@ def _print_jellyfin(res) -> None:
         if (res.imported_films or res.imported_series)
         else ""
     )
+    partial_note = f" / 残缺季 {res.partial_seasons}" if res.partial_seasons else ""
     typer.echo(
         f"\n汇总（请求 {res.requests} 次，拉取 {res.fetched} 条）：\n"
         f"{import_note}"
         f"  精确命中：作品 {res.matched_titles} / 季 {res.matched_seasons}"
         f" / 集 {res.matched_episodes}（复用手工绑定 {res.manual_reused}）\n"
         f"  状态变更：自动收录 {res.promoted_included} / 新增已入库 {res.library_marked_have}"
-        f" / 移除回退 {res.library_reverted_missing}\n"
+        f" / 移除回退 {res.library_reverted_missing}{partial_note}\n"
         f"  中文对齐：作品 {res.zh_titles_updated} / 单集 {res.zh_episodes_updated}\n"
         f"  未匹配待处理 {res.unmatched_items} / 已忽略 {res.ignored_items}"
         f" / 库外影片跳过 {res.skipped_outside}"

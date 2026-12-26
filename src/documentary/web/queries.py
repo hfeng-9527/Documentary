@@ -42,11 +42,12 @@ from documentary.pipeline.states import (
 
 PAGE_SIZE = 50
 EP_PAGE_SIZE = 30
+JF_MATCHED_PAGE_SIZE = 30
 ALL_STATUS = "all"
 TABS = {"tv": "电视纪录片", "youtube": "YouTube 科普", "all": "全部形态"}
-SORTS = {"year": "最新在前", "rating": "评分 / 播放量", "title": "标题"}
-REVIEW_SORTS = {"group": "按来源分组", "rating": "高分优先", "year": "最新优先"}
-KINDS = {"series": "电视系列", "film": "长片", "video": "YouTube"}
+SORTS = {"year": "最新在前", "rating": "高分优先（加权）", "title": "标题"}
+REVIEW_SORTS = {"group": "按来源分组", "rating": "高分优先（加权）", "year": "最新优先"}
+KINDS = {"series": "电视系列", "film": "纪录长片", "video": "YouTube"}
 LIBRARY_FILTERS = {
     "missing": "未入库",
     "planned": "有计划中",
@@ -61,14 +62,24 @@ REVIEW_SUGGESTIONS = {
 YEAR_PRESETS = [2010, 2014, 2018, 2020, 2022, 2024]
 
 
+def bayesian_score(
+    score: float | None, votes: int | None, *, m: float = 30.0, c: float = 7.2
+) -> float:
+    """贝叶斯加权评分：避免 1 票 10 分的冷门片压过几百票的高口碑经典。"""
+    if not score or score <= 0 or not votes or votes <= 0:
+        return 0.0
+    return (votes / (votes + m)) * float(score) + (m / (votes + m)) * c
+
+
 @dataclass
 class Filters:
     tab: str = ""  # tv / youtube / all / ""（按默认规则自动推断）
-    brand: str = ""
+    brand: str = ""  # 品牌 code 或 "none"（跨品牌/无品牌剧集）
     channel: str = ""
     theme: str = ""
     kind: str = ""
     series_only: bool = False
+    compact: bool = False  # True = 排除长青栏目（待下载聚焦短系列/长片/视频）
     year_from: int | None = None
     year_to: int | None = None
     library: str = ""
@@ -96,7 +107,7 @@ class Filters:
         for k, v in d.items():
             if v in (None, "", False):
                 continue
-            if k == "series_only" and v is True:
+            if k in ("series_only", "compact") and v is True:
                 cleaned[k] = "1"
             else:
                 cleaned[k] = v
@@ -110,6 +121,7 @@ class Filters:
             or self.theme
             or self.kind
             or self.series_only
+            or self.compact
             or self.year_from
             or self.year_to
             or self.library
@@ -121,12 +133,13 @@ class Filters:
 class Row:
     title: Title
     library: LibrarySummary
-    rating: tuple[float | None, int | None] | None = None
+    rating: tuple[float | None, int | None, str] | None = None
     season_count: int = 0
     episode_total: int = 0
     year_span: str = ""
     latest_date: date | None = None
     fallback_poster: str | None = None
+    fallback_still: str | None = None
     themes: list[str] = field(default_factory=list)
 
 
@@ -193,35 +206,57 @@ def _tab_status_counts(s: Session, tab: str) -> dict[str, int]:
     return by_st
 
 
-def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> list[Row]:
-    eff_tab = f.effective_tab if not to_download else (f.tab if f.tab in TABS else "all")
-    q = select(Title).options(
-        selectinload(Title.series_watch),
-        selectinload(Title.brand),
-        selectinload(Title.channel),
-        selectinload(Title.youtube_video),
-        selectinload(Title.seasons),
-        selectinload(Title.themes).selectinload(TitleTheme.theme),
+def _title_matches_years(t: Title, year_from: int | None, year_to: int | None) -> bool:
+    if year_from is None and year_to is None:
+        return True
+    years: set[int] = set()
+    if t.year:
+        years.add(t.year)
+    for se in t.seasons:
+        if se.air_date:
+            years.add(se.air_date.year)
+    if not years:
+        return False
+    return any(
+        (year_from is None or y >= year_from) and (year_to is None or y <= year_to) for y in years
     )
+
+
+def _first_episode_stills(s: Session, title_ids: list[int]) -> dict[int, str]:
+    """为缺失海报与横幅的作品借用首张单集剧照作兜底封面（仅查当页缺图作品，零额外开销）。"""
+    if not title_ids:
+        return {}
+    rows = s.execute(
+        select(Season.title_id, Episode.still_path)
+        .join(Episode, Episode.season_id == Season.id)
+        .where(Season.title_id.in_(title_ids), Episode.still_path.is_not(None))
+        .order_by(Season.title_id, Season.season_number, Episode.episode_number)
+    ).all()
+    out: dict[int, str] = {}
+    for tid, sp in rows:
+        if tid not in out and sp:
+            out[int(tid)] = sp
+    return out
+
+
+def _apply_common_title_filters(q, f: Filters, eff_tab: str):
     q = _apply_tab_cond(q, eff_tab)
-
-    if to_download:
-        q = q.where(Title.tracking_status == INCLUDED)
-    elif f.status and f.status != ALL_STATUS:
-        q = q.where(Title.tracking_status == f.status)
-
-    if f.brand:
+    if f.brand == "none":
+        q = q.where(
+            Title.brand_id.is_(None),
+            Title.series_watch_id.is_(None),
+            Title.kind == "series",
+        )
+    elif f.brand:
         q = q.join(Brand, Title.brand_id == Brand.id).where(Brand.code == f.brand)
     if f.channel:
         q = q.join(Channel, Title.channel_id == Channel.id).where(Channel.key == f.channel)
     if f.kind:
         q = q.where(Title.kind == f.kind)
     if f.series_only:
-        q = q.where(Title.series_watch_id.is_not(None))
-    if f.year_from:
-        q = q.where(Title.year >= f.year_from)
-    if f.year_to:
-        q = q.where(Title.year <= f.year_to)
+        q = q.join(SeriesWatch, Title.series_watch_id == SeriesWatch.id).where(
+            SeriesWatch.per_episode.is_(True)
+        )
     if f.theme:
         sub = (
             select(TitleTheme.title_id)
@@ -240,8 +275,63 @@ def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> l
                 Title.overview_zh.like(like),
             )
         )
+    return q
+
+
+def _filtered_status_counts(s: Session, f: Filters, eff_tab: str) -> dict[str, int]:
+    """状态芯片计数：有筛选条件时联动统计，无筛选时直接 SQL 聚合。"""
+    if not (
+        f.brand
+        or f.channel
+        or f.kind
+        or f.series_only
+        or f.compact
+        or f.theme
+        or f.q
+        or f.year_from
+        or f.year_to
+    ):
+        return _tab_status_counts(s, eff_tab)
+    q = select(Title).options(
+        selectinload(Title.series_watch),
+        selectinload(Title.seasons),
+    )
+    q = _apply_common_title_filters(q, f, eff_tab)
+    titles = list(s.scalars(q))
+    if f.compact:
+        titles = [t for t in titles if not t.per_episode]
+    if f.year_from or f.year_to:
+        titles = [t for t in titles if _title_matches_years(t, f.year_from, f.year_to)]
+    by_st: dict[str, int] = {}
+    for t in titles:
+        by_st[t.tracking_status] = by_st.get(t.tracking_status, 0) + 1
+    by_st[ALL_STATUS] = len(titles)
+    return by_st
+
+
+def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> list[Row]:
+    eff_tab = f.effective_tab if not to_download else (f.tab if f.tab in TABS else "all")
+    q = select(Title).options(
+        selectinload(Title.series_watch),
+        selectinload(Title.brand),
+        selectinload(Title.channel),
+        selectinload(Title.youtube_video),
+        selectinload(Title.seasons),
+        selectinload(Title.themes).selectinload(TitleTheme.theme),
+    )
+    q = _apply_common_title_filters(q, f, eff_tab)
+
+    if to_download:
+        q = q.where(Title.tracking_status == INCLUDED)
+    elif f.status and f.status != ALL_STATUS:
+        q = q.where(Title.tracking_status == f.status)
 
     titles = list(s.scalars(q))
+    if f.compact:
+        titles = [t for t in titles if not t.per_episode]
+    if f.year_from or f.year_to:
+        titles = [t for t in titles if _title_matches_years(t, f.year_from, f.year_to)]
+
     lib = library_summaries(s, titles)
     rows = [
         Row(
@@ -260,7 +350,7 @@ def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> l
     if f.library:
         rows = [r for r in rows if _match_library(r.library, f.library)]
 
-    ratings = latest_ratings(s, [r.title.id for r in rows])
+    ratings = best_ratings(s, [r.title.id for r in rows])
     for r in rows:
         r.rating = ratings.get(r.title.id)
 
@@ -269,7 +359,8 @@ def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> l
         rows.sort(
             key=lambda r: (
                 0 if (demote_upcoming and r.title.tracking_status == UPCOMING) else 1,
-                (r.rating or (None,))[0] or 0.0,
+                bayesian_score(r.rating[0], r.rating[1]) if r.rating else 0.0,
+                (r.rating[1] or 0) if r.rating else 0,
                 (r.title.youtube_video.view_count or 0) if r.title.youtube_video else 0,
                 r.latest_date.toordinal() if r.latest_date else 0,
             ),
@@ -295,9 +386,23 @@ def list_titles(s: Session, f: Filters, *, to_download: bool = False) -> Page:
     total = len(rows)
     pages = max(1, -(-total // PAGE_SIZE))
     page = min(max(1, f.page), pages)
-    st_counts = {} if to_download else _tab_status_counts(s, eff_tab)
+    page_rows = rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
+    missing_cover_ids = [
+        r.title.id
+        for r in page_rows
+        if r.title.kind != "video"
+        and not r.title.poster_path
+        and not r.fallback_poster
+        and not r.title.backdrop_path
+    ]
+    if missing_cover_ids:
+        stills = _first_episode_stills(s, missing_cover_ids)
+        for r in page_rows:
+            if r.title.id in stills:
+                r.fallback_still = stills[r.title.id]
+    st_counts = {} if to_download else _filtered_status_counts(s, f, eff_tab)
     return Page(
-        rows=rows[(page - 1) * PAGE_SIZE : page * PAGE_SIZE],
+        rows=page_rows,
         total=total,
         page=page,
         pages=pages,
@@ -309,8 +414,28 @@ def _match_library(lib: LibrarySummary, want: str) -> bool:
     if want == "planned":
         return lib.planned > 0
     if want == "missing":
-        return lib.have == 0 and lib.planned == 0 and lib.total > 0
+        return lib.status == MISSING
     return lib.status == want
+
+
+def best_ratings(
+    s: Session, title_ids: list[int]
+) -> dict[int, tuple[float | None, int | None, str]]:
+    """优先返回 IMDb 评分，缺失时回退 TMDB 评分：(score, votes, source)。"""
+    if not title_ids:
+        return {}
+    imdb = latest_ratings(s, title_ids, source="imdb")
+    tmdb = latest_ratings(s, title_ids, source="tmdb")
+    out: dict[int, tuple[float | None, int | None, str]] = {}
+    for tid in title_ids:
+        ir = imdb.get(tid)
+        if ir and ir[0] and ir[1]:
+            out[tid] = (ir[0], ir[1], "imdb")
+            continue
+        tr = tmdb.get(tid)
+        if tr and tr[0]:
+            out[tid] = (tr[0], tr[1], "tmdb")
+    return out
 
 
 def latest_ratings(
@@ -334,13 +459,45 @@ def latest_ratings(
 
 
 def ratings_for(s: Session, title: Title) -> list[Rating]:
-    """详情页：各来源最新一次评分。"""
+    """详情页：各来源最新一次评分（IMDb 优先在前）。"""
     last = (
         select(func.max(Rating.id))
         .where(Rating.entity_type == "title", Rating.entity_id == title.id)
         .group_by(Rating.source)
     )
-    return list(s.scalars(select(Rating).where(Rating.id.in_(last)).order_by(Rating.source)))
+    order = {"imdb": 0, "douban": 1, "tmdb": 2}
+    rows = list(s.scalars(select(Rating).where(Rating.id.in_(last))))
+    rows.sort(key=lambda r: (order.get(r.source, 9), r.source))
+    return rows
+
+
+def search_episodes(s: Session, q: str, limit: int = 40) -> list[Episode]:
+    """全局搜索单集名与简介（覆盖长青栏目与已加载单集）。"""
+    q = q.strip()
+    if not q:
+        return []
+    like = f"%{q}%"
+    return list(
+        s.scalars(
+            select(Episode)
+            .options(
+                selectinload(Episode.themes).selectinload(EpisodeTheme.theme),
+                selectinload(Episode.season)
+                .selectinload(Season.title)
+                .options(selectinload(Title.brand), selectinload(Title.series_watch)),
+            )
+            .where(
+                or_(
+                    Episode.name_en.ilike(like),
+                    Episode.name_zh.like(like),
+                    Episode.overview.ilike(like),
+                    Episode.overview_zh.like(like),
+                )
+            )
+            .order_by(Episode.air_date.desc().nullslast(), Episode.id.desc())
+            .limit(limit)
+        )
+    )
 
 
 def search(s: Session, q: str, limit: int = 100) -> list[Title]:
@@ -410,7 +567,8 @@ class ReviewGroup:
     total: int
     n_include: int
     n_exclude: int
-    ratings: dict[int, tuple[float | None, int | None]] = field(default_factory=dict)
+    ratings: dict[int, tuple[float | None, int | None, str]] = field(default_factory=dict)
+    is_filtered: bool = False
 
     @property
     def n_manual(self) -> int:
@@ -544,6 +702,25 @@ def review_page(
     base = _review_base_query(
         source=source, suggestion=suggestion, theme=theme, year_from=year_from, q_text=q_text
     )
+    has_sub_filter = bool(suggestion or theme or year_from or q_text.strip())
+    if has_sub_filter:
+        filt_sub = base.subquery()
+        filt_stat_rows = s.execute(
+            select(
+                filt_sub.c.brand_id,
+                filt_sub.c.channel_id,
+                func.count(filt_sub.c.id),
+                func.sum(case((filt_sub.c.screen_suggestion == INCLUDE, 1), else_=0)),
+                func.sum(case((filt_sub.c.screen_suggestion == EXCLUDE, 1), else_=0)),
+            ).group_by(filt_sub.c.brand_id, filt_sub.c.channel_id)
+        ).all()
+        active_group_stats = {
+            (bid, cid): (int(cnt), int(n_inc or 0), int(n_exc or 0))
+            for bid, cid, cnt, n_inc, n_exc in filt_stat_rows
+        }
+    else:
+        active_group_stats = stats_by_group
+
     total = int(s.scalar(select(func.count()).select_from(base.subquery())) or 0)
     page_size = max(1, page_size)
     pages = max(1, -(-total // page_size))
@@ -560,9 +737,14 @@ def review_page(
     ]
     if sort == "rating":
         all_titles = list(s.scalars(base.options(*opts)))
-        r_map = latest_ratings(s, [t.id for t in all_titles])
+        r_map = best_ratings(s, [t.id for t in all_titles])
         all_titles.sort(
-            key=lambda t: ((r_map.get(t.id) or (None,))[0] or 0.0, t.year or 0, t.id),
+            key=lambda t: (
+                bayesian_score(r_map[t.id][0], r_map[t.id][1]) if t.id in r_map else 0.0,
+                (r_map[t.id][1] or 0) if t.id in r_map else 0,
+                t.year or 0,
+                t.id,
+            ),
             reverse=True,
         )
         titles = all_titles[(page - 1) * page_size : page * page_size]
@@ -573,7 +755,7 @@ def review_page(
             .offset((page - 1) * page_size)
             .limit(page_size)
         ).all()
-        r_map = latest_ratings(s, [t.id for t in titles])
+        r_map = best_ratings(s, [t.id for t in titles])
     else:
         titles = s.scalars(
             base.options(*opts)
@@ -588,7 +770,7 @@ def review_page(
             .offset((page - 1) * page_size)
             .limit(page_size)
         ).all()
-        r_map = latest_ratings(s, [t.id for t in titles])
+        r_map = best_ratings(s, [t.id for t in titles])
 
     grouped: dict[
         tuple[int | None, int | None], tuple[Brand | None, Channel | None, list[Title]]
@@ -604,10 +786,11 @@ def review_page(
             brand=brand,
             channel=channel,
             items=items,
-            total=stats_by_group[gkey][0],
-            n_include=stats_by_group[gkey][1],
-            n_exclude=stats_by_group[gkey][2],
+            total=active_group_stats.get(gkey, (len(items), 0, 0))[0],
+            n_include=active_group_stats.get(gkey, (0, 0, 0))[1],
+            n_exclude=active_group_stats.get(gkey, (0, 0, 0))[2],
             ratings=r_map,
+            is_filtered=has_sub_filter,
         )
         for gkey, (brand, channel, items) in grouped.items()
     ]
@@ -621,6 +804,29 @@ def review_page(
         source_options=source_options,
         suggestion_counts=sugg_counts,
     )
+
+
+def review_group_title_ids(
+    s: Session,
+    *,
+    brand_id: int | None = None,
+    channel_id: int | None = None,
+    suggestion: str = "",
+    theme: str = "",
+    year_from: int | None = None,
+    q_text: str = "",
+) -> list[int]:
+    """按审核页当前筛选条件，精确查出该组内受批量操作影响的待审作品 ID。"""
+    base = _review_base_query(
+        suggestion=suggestion, theme=theme, year_from=year_from, q_text=q_text
+    )
+    if channel_id is not None:
+        base = base.where(Title.channel_id == channel_id)
+    elif brand_id is not None:
+        base = base.where(Title.brand_id == brand_id)
+    else:
+        base = base.where(Title.brand_id.is_(None), Title.channel_id.is_(None))
+    return [int(x) for x in s.scalars(base.with_only_columns(Title.id))]
 
 
 def review_groups(s: Session) -> list[tuple[Brand | None, list[Title]]]:
@@ -720,8 +926,9 @@ def episode_theme_context(
     ep_q: str = "",
     ep_page: int = 1,
     page_size: int = EP_PAGE_SIZE,
+    all_themes_list: list[Theme] | None = None,
 ) -> dict:
-    """构建长青栏目单集主题筛选与去重分页流（避免同集多主题重复刷屏与整页万米展开）。"""
+    """构建长青栏目单集二级主题筛选（6 大类 → 子类）与去重分页流。"""
     all_items: list[EpisodeItem] = []
     years: set[int] = set()
     for se in title.seasons:
@@ -773,9 +980,17 @@ def episode_theme_context(
                 continue
         base_items.append(item)
 
-    # 按主题聚合（用于顶部芯片计数 + 按主题批量标片源）
     buckets: dict[str, tuple[str, int, list[EpisodeItem]]] = {}
+    parent_buckets: dict[str, list[EpisodeItem]] = {}
+    parent_seen: dict[str, set[int]] = {}
     unclassified: list[EpisodeItem] = []
+
+    parent_meta: dict[str, tuple[str, int]] = {}
+    if all_themes_list:
+        for th in all_themes_list:
+            if th.parent_key is None:
+                parent_meta[th.key] = (th.name, th.sort)
+
     for item in base_items:
         if not item.themes:
             unclassified.append(item)
@@ -784,6 +999,13 @@ def episode_theme_context(
             if th.key not in buckets:
                 buckets[th.key] = (th.name, th.sort, [])
             buckets[th.key][2].append(item)
+            pkey = th.parent_key or th.key
+            if pkey not in parent_meta:
+                parent_meta[pkey] = (th.name if th.parent_key is None else pkey, th.sort)
+            seen_ids = parent_seen.setdefault(pkey, set())
+            if item.episode.id not in seen_ids:
+                seen_ids.add(item.episode.id)
+                parent_buckets.setdefault(pkey, []).append(item)
 
     groups: list[EpisodeThemeGroup] = []
     for key, (name, _sort, items) in sorted(
@@ -797,18 +1019,48 @@ def episode_theme_context(
         planned = sum(1 for x in unclassified if x.episode.library_status == PLANNED)
         groups.append(EpisodeThemeGroup("unclassified", "未分类", unclassified, have, planned))
 
+    parent_groups: dict[str, EpisodeThemeGroup] = {}
+    ep_top_chips: list[tuple[str, str, int]] = []
+    for pkey, items in sorted(
+        parent_buckets.items(),
+        key=lambda kv: (-len(kv[1]), parent_meta.get(kv[0], (kv[0], 999))[1]),
+    ):
+        pname = parent_meta.get(pkey, (pkey, 999))[0]
+        have = sum(1 for x in items if x.episode.library_status == HAVE)
+        planned = sum(1 for x in items if x.episode.library_status == PLANNED)
+        parent_groups[pkey] = EpisodeThemeGroup(pkey, pname, items, have, planned)
+        ep_top_chips.append((pkey, pname, len(items)))
+    if unclassified:
+        ep_top_chips.append(("unclassified", "未分类", len(unclassified)))
+
+    ep_active_parent = (
+        ep_theme.split(".", 1)[0] if (ep_theme and ep_theme != "unclassified") else ""
+    )
+    ep_sub_chips: list[tuple[str, str, int]] = []
+    if ep_active_parent:
+        ep_sub_chips = [
+            (g.key, g.name, g.total) for g in groups if g.key.startswith(ep_active_parent + ".")
+        ]
+
     theme_chips = [(g.key, g.name, g.total) for g in groups]
 
-    # 去重后的单集列表：选定具体主题时只看该主题；未选主题时展示全部去重最新流
-    active_group = next((g for g in groups if g.key == ep_theme), None) if ep_theme else None
-    flat_items = (active_group.items if active_group else []) if ep_theme else base_items
+    if not ep_theme:
+        active_group = None
+        flat_items = base_items
+        visible_groups = groups
+    elif ep_theme in parent_groups and "." not in ep_theme:
+        active_group = parent_groups[ep_theme]
+        flat_items = active_group.items
+        visible_groups = [active_group]
+    else:
+        active_group = next((g for g in groups if g.key == ep_theme), None)
+        flat_items = active_group.items if active_group else []
+        visible_groups = [active_group] if active_group else []
 
     total_items = len(flat_items)
     ep_pages = max(1, -(-total_items // max(1, page_size)))
     eff_page = min(max(1, ep_page), ep_pages)
     page_items = flat_items[(eff_page - 1) * page_size : eff_page * page_size]
-
-    visible_groups = [g for g in groups if g.key == ep_theme] if ep_theme else groups
 
     return {
         "ep_groups": visible_groups,
@@ -818,6 +1070,9 @@ def episode_theme_context(
         "ep_page": eff_page,
         "ep_pages": ep_pages,
         "ep_theme_chips": theme_chips,
+        "ep_top_chips": ep_top_chips,
+        "ep_active_parent": ep_active_parent,
+        "ep_sub_chips": ep_sub_chips,
         "ep_total_filtered": len(base_items),
         "ep_total_all": len(all_items),
         "ep_years": sorted(years, reverse=True),
@@ -829,11 +1084,16 @@ def episode_theme_context(
 
 
 def evergreen_hub(s: Session) -> list[dict]:
-    """长青栏目专页数据：每个启用栏目的封面、最新年份、季/集数、入库进度与热门内容主题芯片。"""
+    """长青栏目专页数据：仅列按单集跟踪（per_episode=True）的启用长青栏目。"""
     out = []
     watches = list(
-        s.scalars(select(SeriesWatch).where(SeriesWatch.enabled).order_by(SeriesWatch.id))
+        s.scalars(
+            select(SeriesWatch)
+            .where(SeriesWatch.enabled.is_(True), SeriesWatch.per_episode.is_(True))
+            .order_by(SeriesWatch.id)
+        )
     )
+    all_th = all_themes(s)
     for sw in watches:
         title = s.scalar(
             select(Title)
@@ -861,7 +1121,7 @@ def evergreen_hub(s: Session) -> list[dict]:
             )
             continue
         lib = library_summaries(s, [title])[title.id]
-        ep_ctx = episode_theme_context(title)
+        ep_ctx = episode_theme_context(title, all_themes_list=all_th)
         out.append(
             {
                 "series": sw,
@@ -896,19 +1156,29 @@ def counts(s: Session) -> dict[str, int]:
         "total_titles": sum(by_status.values()),
         "to_download_titles": sum(1 for v in lib.values() if v.status not in (HAVE, "none")),
         "planned_titles": sum(1 for v in lib.values() if v.planned),
+        "partial_titles": sum(1 for v in lib.values() if v.status == "partial"),
         "have_titles": sum(1 for v in lib.values() if v.status == HAVE),
     }
 
 
-def source_overview(s: Session) -> dict[str, list[dict]]:
-    """首页快捷浏览入口：各启用品牌、重点栏目与 YouTube 频道的实时计数。"""
+def source_overview(s: Session) -> dict:
+    """首页快捷浏览入口：各启用品牌、重点长青栏目、长片/跨品牌与 YouTube 频道的实时计数。"""
+    per_ep_watch_ids = list(
+        s.scalars(select(SeriesWatch.id).where(SeriesWatch.per_episode.is_(True)))
+    )
+    not_per_ep = (
+        or_(Title.series_watch_id.is_(None), Title.series_watch_id.not_in(per_ep_watch_ids))
+        if per_ep_watch_ids
+        else True
+    )
+
     brands_out = []
     for b in all_brands(s):
         n_inc = int(
             s.scalar(
                 select(func.count(Title.id)).where(
                     Title.brand_id == b.id,
-                    Title.series_watch_id.is_(None),
+                    not_per_ep,
                     Title.tracking_status == INCLUDED,
                 )
             )
@@ -918,7 +1188,7 @@ def source_overview(s: Session) -> dict[str, list[dict]]:
             s.scalar(
                 select(func.count(Title.id)).where(
                     Title.brand_id == b.id,
-                    Title.series_watch_id.is_(None),
+                    not_per_ep,
                     Title.tracking_status == PENDING,
                 )
             )
@@ -926,8 +1196,33 @@ def source_overview(s: Session) -> dict[str, list[dict]]:
         )
         brands_out.append({"brand": b, "included": n_inc, "pending": n_pend})
 
+    films_included = int(
+        s.scalar(
+            select(func.count(Title.id)).where(
+                Title.kind == "film",
+                Title.tracking_status == INCLUDED,
+            )
+        )
+        or 0
+    )
+    cross_brand_included = int(
+        s.scalar(
+            select(func.count(Title.id)).where(
+                Title.kind == "series",
+                Title.brand_id.is_(None),
+                Title.series_watch_id.is_(None),
+                Title.tracking_status == INCLUDED,
+            )
+        )
+        or 0
+    )
+
     series_out = []
-    for sw in s.scalars(select(SeriesWatch).where(SeriesWatch.enabled).order_by(SeriesWatch.id)):
+    for sw in s.scalars(
+        select(SeriesWatch)
+        .where(SeriesWatch.enabled.is_(True), SeriesWatch.per_episode.is_(True))
+        .order_by(SeriesWatch.id)
+    ):
         title = s.scalar(select(Title).where(Title.series_watch_id == sw.id))
         ep_count = 0
         if title:
@@ -961,7 +1256,12 @@ def source_overview(s: Session) -> dict[str, list[dict]]:
         )
         channels_out.append({"channel": ch, "included": n_inc, "pending": n_pend})
 
-    return {"brands": brands_out, "series": series_out, "channels": channels_out}
+    return {
+        "brands": brands_out,
+        "other_tv": {"films": films_included, "cross_brand": cross_brand_included},
+        "series": series_out,
+        "channels": channels_out,
+    }
 
 
 def history(s: Session, title: Title) -> list[StatusEvent]:
@@ -1067,7 +1367,14 @@ def unmatched_jellyfin_count(s: Session) -> int:
     return len(_classify_jellyfin_rows(rows)["top_unmatched"])
 
 
-def jellyfin_unmatched_page(s: Session, *, show: str = "unmatched") -> dict:
+def jellyfin_unmatched_page(
+    s: Session,
+    *,
+    show: str = "unmatched",
+    q: str = "",
+    page: int = 1,
+    page_size: int = JF_MATCHED_PAGE_SIZE,
+) -> dict:
     eff_show = show if show in ("unmatched", "ignored", "matched") else "unmatched"
     rows = list(s.scalars(select(JellyfinItem).where(JellyfinItem.present.is_(True))))
     classified = _classify_jellyfin_rows(rows)
@@ -1090,7 +1397,15 @@ def jellyfin_unmatched_page(s: Session, *, show: str = "unmatched") -> dict:
         {
             se.id: se
             for se in s.scalars(
-                select(Season).options(selectinload(Season.title)).where(Season.id.in_(season_ids))
+                select(Season)
+                .options(
+                    selectinload(Season.title).options(
+                        selectinload(Title.brand),
+                        selectinload(Title.channel),
+                        selectinload(Title.youtube_video),
+                    )
+                )
+                .where(Season.id.in_(season_ids))
             )
         }
         if season_ids
@@ -1101,7 +1416,15 @@ def jellyfin_unmatched_page(s: Session, *, show: str = "unmatched") -> dict:
             ep.id: ep
             for ep in s.scalars(
                 select(Episode)
-                .options(selectinload(Episode.season).selectinload(Season.title))
+                .options(
+                    selectinload(Episode.season)
+                    .selectinload(Season.title)
+                    .options(
+                        selectinload(Title.brand),
+                        selectinload(Title.channel),
+                        selectinload(Title.youtube_video),
+                    )
+                )
                 .where(Episode.id.in_(episode_ids))
             )
         }
@@ -1113,7 +1436,11 @@ def jellyfin_unmatched_page(s: Session, *, show: str = "unmatched") -> dict:
             t.id: t
             for t in s.scalars(
                 select(Title)
-                .options(selectinload(Title.brand), selectinload(Title.channel))
+                .options(
+                    selectinload(Title.brand),
+                    selectinload(Title.channel),
+                    selectinload(Title.youtube_video),
+                )
                 .where(Title.id.in_(title_ids))
             )
         }
@@ -1145,9 +1472,78 @@ def jellyfin_unmatched_page(s: Session, *, show: str = "unmatched") -> dict:
             }
         )
 
+    matched_groups: list[dict] = []
+    eff_page, pages, total_groups = 1, 1, 0
+    if eff_show == "matched":
+        by_tid: dict[int | None, dict] = {}
+        for entry in entries:
+            tt = entry["target_title"]
+            key = tt.id if tt is not None else None
+            grp = by_tid.get(key)
+            if grp is None:
+                grp = {
+                    "title": tt,
+                    "title_item": None,
+                    "seasons": [],
+                    "episodes": [],
+                    "manual_items": [],
+                }
+                by_tid[key] = grp
+            it = entry["item"]
+            if it.match_method == "manual":
+                grp["manual_items"].append(it)
+            if it.entity_type == "title":
+                grp["title_item"] = it
+            elif it.entity_type == "season":
+                grp["seasons"].append(entry)
+            else:
+                grp["episodes"].append(entry)
+
+        all_groups = list(by_tid.values())
+        for g in all_groups:
+            g["seasons"].sort(
+                key=lambda x: x["target_season"].season_number if x["target_season"] else 0
+            )
+            g["episodes"].sort(
+                key=lambda x: (
+                    x["target_season"].season_number if x["target_season"] else 0,
+                    x["target_episode"].episode_number if x["target_episode"] else 0,
+                )
+            )
+        all_groups.sort(
+            key=lambda g: (
+                g["title"] is None,
+                g["title"].kind == "video" if g["title"] else True,
+                (g["title"].display_title.lower() if g["title"] else ""),
+            )
+        )
+        q_low = q.strip().lower()
+        if q_low:
+            all_groups = [
+                g
+                for g in all_groups
+                if (
+                    g["title"]
+                    and (
+                        q_low in (g["title"].display_title or "").lower()
+                        or q_low in (g["title"].title_en or "").lower()
+                    )
+                )
+                or (g["title_item"] and q_low in (g["title_item"].name or "").lower())
+            ]
+        total_groups = len(all_groups)
+        pages = max(1, -(-total_groups // max(1, page_size)))
+        eff_page = min(max(1, page), pages)
+        matched_groups = all_groups[(eff_page - 1) * page_size : eff_page * page_size]
+
     return {
         "show": eff_show,
         "entries": entries,
+        "matched_groups": matched_groups,
+        "q": q.strip(),
+        "page": eff_page,
+        "pages": pages,
+        "total_groups": total_groups,
         "last_sync": last_sync,
         "counts": {
             "unmatched": len(classified["top_unmatched"]),

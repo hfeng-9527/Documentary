@@ -22,7 +22,7 @@ themes:
     text: [universe, cosmos, galaxy, galaxies, black hole, astronomy, astronomer, solar system, mars, saturn, jupiter, pluto, venus, moon, lunar, asteroid, asteroids, comet, meteor, meteors, hubble, telescope, webb, supernova, dark energy, dark matter, big bang, exoplanet, voyager, cassini, artemis, astronaut, space shuttle, space junk, starlight, 宇宙, 天文, 星系, 黑洞, 行星, 火星, 望远镜]
   science.physics:
     tmdb: [physics, quantum mechanics, particle physics]
-    text: [physics, quantum, higgs, gravity, gravitational, relativity, particle, cern, atom, atoms, nuclear fusion, light, spectrum, sound wave, sound waves, time machine, infinity, entropy, magnet, magnets, electricity, laser, lasers, 物理, 量子, 引力, 粒子]
+    text: [physics, quantum, higgs, gravity, gravitational, relativity, particle, cern, atom, atoms, nuclear fusion, spectrum, sound wave, sound waves, time machine, infinity, entropy, magnet, magnets, electricity, laser, lasers, 物理, 量子, 引力, 粒子]
   science.chemistry:
     tmdb: [chemistry, chemical]
     text: [chemistry, chemical, molecule, molecules, element, elements, periodic table, material, materials, polymer, alloy, battery, batteries, plastic, plastics, glass, steel, 化学, 材料, 元素]
@@ -31,7 +31,7 @@ themes:
     text: [evolution, evolving, biology, genetics, genome, dna, dinosaur, dinosaurs, fossil, fossils, prehistoric, mammoth, neanderthal, species, extinct, extinction, microbe, microbes, synthetic biology, 进化, 演化, 生物学, 恐龙, 化石, 基因]
   science.medicine:
     tmdb: [medicine, human body, brain, disease, virus, pandemic, health]
-    text: [human body, medicine, medical, disease, virus, viruses, pandemic, coronavirus, covid, vaccine, vaccines, cancer, malaria, ebola, alzheimer, surgery, surgeon, transplant, heart, diet, fat, sugar, calorie, calories, exercise, sleep, ageing, aging, vitamin, pain, painkiller, opioid, superbug, superbugs, allergy, allergies, placebo, body clock, organ, health, 人体, 医学, 疾病, 病毒, 癌症, 疫苗, 饮食, 健康]
+    text: [human body, medicine, medical, disease, virus, viruses, pandemic, coronavirus, covid, vaccine, vaccines, cancer, malaria, ebola, alzheimer, surgery, surgeon, transplant, diet, sugar, calorie, calories, exercise, sleep, ageing, aging, vitamin, pain, painkiller, opioid, superbug, superbugs, allergy, allergies, placebo, body clock, organ, health, 人体, 医学, 疾病, 病毒, 癌症, 疫苗, 饮食, 健康]
   science.mind:
     tmdb: [brain, psychology, memory, mental health]
     text: [brain, psychology, psychological, memory, consciousness, intelligence, genius, decision, decisions, personality, autism, adhd, ocd, psychopath, lying, honesty, laughter, senses, seeing, taste, mental, mind, 大脑, 心理, 意识, 记忆, 智力]
@@ -47,13 +47,13 @@ themes:
     text: [engineering, engineer, engineers, technology, invention, inventions, drone, drones, sewage, tunnel, dam, dams, sewer, radar, sonar, engine, turbine, 工程, 科技, 技术, 发明]
   engineering.megaprojects:
     tmdb: [architecture, construction, skyscraper, bridge, megastructure]
-    text: [skyscraper, megastructure, bridge, bridges, construction, concrete, foundation, tunnel, tunnels, dam, levee, canal, stadium, infrastructure, 超级工程, 摩天大楼, 大桥, 隧道, 大坝, 基建]
+    text: [skyscraper, megastructure, bridge, bridges, construction, concrete, tunnel, tunnels, dam, levee, canal, stadium, infrastructure, 超级工程, 摩天大楼, 大桥, 隧道, 大坝, 基建]
   engineering.transport:
     tmdb: [aviation, airplane, railway, train, space exploration, rocket, car]
-    text: [aviation, aircraft, airplane, plane, railway, train, rocket, rockets, spacecraft, driverless, autonomous, ship, submarine, jet, supersonic, helicopter, hyperloop, 航空, 航天, 铁路, 火箭, 飞机, 汽车]
+    text: [aviation, aircraft, airplane, railway, train, rocket, rockets, spacecraft, driverless, autonomous, ship, submarine, jet, supersonic, helicopter, hyperloop, 航空, 航天, 铁路, 火箭, 飞机, 汽车]
   engineering.manufacturing:
     tmdb: [factory, manufacturing, industry]
-    text: [factory, factories, manufacturing, assembly line, production line, chocolate, coffee, cereal, bread, cheese, shoes, bicycle, bicycles, guitar, watch, paper, paint, bottle, bottles, cans, 工厂, 制造, 生产线]
+    text: [factory, factories, manufacturing, assembly line, production line, chocolate, coffee, cereal, bread, cheese, shoes, bicycle, bicycles, guitar, paper, paint, bottle, bottles, cans, 工厂, 制造, 生产线]
   engineering.energy:
     tmdb: [energy, nuclear power, renewable energy, oil]
     text: [nuclear power, renewable energy, solar power, wind power, electricity, power grid, grid, fracking, oil rig, fusion, geothermal, hydropower, 能源, 核电, 电网, 电力]
@@ -71,8 +71,8 @@ themes:
     tmdb: [archaeology, ancient egypt, ancient rome, ancient greece, pyramid, ancient civilization]
     text: [archaeology, archaeologist, ancient, pharaoh, pyramids, 考古, 古代, 文明]
   history.china:
-    tmdb: [china, chinese history, dynasty]
-    text: [dynasty, 朝, 中国历史, 故宫]
+    tmdb: [china, chinese history, chinese dynasty]
+    text: [chinese history, chinese dynasty, forbidden city, 中国历史, 故宫, 唐朝, 宋朝, 明朝, 清朝, 汉朝, 秦朝]
   history.war:
     tmdb: [world war ii, world war i, war, military, vietnam war, cold war]
     text: [world war, warfare, military, battle, 战争, 二战, 军事]
@@ -117,7 +117,7 @@ themes:
 
   nature:
     tmdb: [nature, wildlife, animal, animals, natural history, planet earth]
-    text: [nature, wildlife, wild, animal, animals, 自然, 野生, 动物]
+    text: [nature, wildlife, animal, animals, 自然, 野生, 动物]
   nature.wildlife:
     tmdb: [wildlife, animal, animals, predator, bird, insect, mammal]
     text: [wildlife, predator, predators, animals, species, 野生动物, 动物]

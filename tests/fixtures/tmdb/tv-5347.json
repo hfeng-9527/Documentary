@@ -1,0 +1,29 @@
+{
+  "id": 5347,
+  "name": "Ultimate Factories",
+  "original_name": "Ultimate Factories",
+  "original_language": "en",
+  "first_air_date": "2006-11-09",
+  "overview": "Inside the world's most iconic factories and assembly lines.",
+  "genres": [{ "id": 99, "name": "Documentary" }],
+  "networks": [{ "id": 43, "name": "National Geographic" }],
+  "production_companies": [],
+  "keywords": { "results": [{ "id": 1001, "name": "factory" }] },
+  "external_ids": { "imdb_id": "tt0899194" },
+  "translations": {
+    "translations": [
+      {
+        "iso_3166_1": "CN",
+        "iso_639_1": "zh",
+        "data": { "name": "超级工厂", "overview": "深入世界知名制造工厂的流水线。" }
+      }
+    ]
+  },
+  "vote_average": 7.8,
+  "vote_count": 32,
+  "poster_path": "/megafactories.jpg",
+  "seasons": [
+    { "id": 534701, "season_number": 1, "air_date": "2006-11-09", "episode_count": 6, "name": "Season 1", "overview": "" }
+  ],
+  "next_episode_to_air": null
+}

@@ -1,5 +1,5 @@
 {% from "_macros.html" import lib_buttons, source_badge, tracking_badge %}
-<div class="drawer-content ep-drawer-content" id="drawer-inner">
+<div class="drawer-content ep-drawer-content" id="drawer-inner" data-drawer-title="单集详情">
   <div class="ep-drawer-hero">
     <div class="ep-hero-still-box">
       {% if ep.still_path %}
@@ -24,7 +24,7 @@
         <a href="/title/{{ t.id }}">{{ t.display_title }}</a> · 第 {{ se.season_number }} 季
       </div>
       <h2><a href="/episode/{{ ep.id }}">{{ ep.display_name }}</a></h2>
-      {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}
+      {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en and not has_en_in_zh(ep.name_zh, ep.name_en) %}
         <p class="en-sub-block">{{ ep.name_en }}</p>
       {% endif %}
       <div class="meta">

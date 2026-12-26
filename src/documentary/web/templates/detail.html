@@ -1,33 +1,33 @@
 {% extends "base.html" %}
-{% from "_macros.html" import poster, source_badge, theme_tags, tracking_badge %}
+{% from "_macros.html" import copy_btn, poster, source_badge, theme_tags, tracking_badge %}
 {% block title %}{{ t.display_title }} · 纪录片跟踪{% endblock %}
 {% block content %}
-{% set hero_bg = (BACKDROP_BASE ~ t.backdrop_path) if t.backdrop_path else ((t.youtube_video.thumbnail_url) if (t.kind == "video" and t.youtube_video and t.youtube_video.thumbnail_url) else ((POSTER_LARGE_BASE ~ t.poster_path) if t.poster_path else "")) %}
+{% set hero_bg = (BACKDROP_BASE ~ t.backdrop_path) if t.backdrop_path else ((t.youtube_video.thumbnail_url) if (t.kind == "video" and t.youtube_video and t.youtube_video.thumbnail_url) else ((POSTER_LARGE_BASE ~ t.poster_path) if t.poster_path else ((STILL_LARGE_BASE ~ fallback_still) if fallback_still else ""))) %}
 <section class="card detail detail-hero {% if hero_bg %}has-hero-bg{% endif %}">
   {% if hero_bg %}
     <div class="detail-hero-bg" style="background-image: url('{{ hero_bg }}')" aria-hidden="true"></div>
   {% endif %}
   <div class="detail-hero-inner">
-  {{ poster(t, "poster large", large=True) }}
+  {{ poster(t, "poster large", large=True, fallback_still=fallback_still) }}
   <div class="body">
     <div class="detail-head">
       <h1>{{ t.display_title }} {{ tracking_badge(t.tracking_status) }}</h1>
-      {% if t.title_en and t.title_en != t.display_title %}<p class="en-sub-block">{{ t.title_en }}</p>{% endif %}
+      {% if t.title_en and t.title_en != t.display_title and not has_en_in_zh(t.title_zh, t.title_en) %}<p class="en-sub-block">{{ t.title_en }}</p>{% endif %}
       {% if t.title_original and t.title_original not in (t.title_en, t.title_zh) %}<p class="muted">原名：{{ t.title_original }}</p>{% endif %}
     </div>
     <div class="meta">
       <span class="yr">{{ t.year or "—" }}</span>
       {{ source_badge(t) }}
-      · {{ KINDS.get(t.kind, t.kind) }}
-      · 语种 {{ t.original_language or "—" }}
+      <span class="meta-item">{{ KINDS.get(t.kind, t.kind) }}</span>
+      <span class="meta-item">语种 {{ t.original_language or "—" }}</span>
       {% if t.kind == "video" and t.youtube_video %}
-        {% if t.youtube_video.duration_sec %}· 时长 {{ t.youtube_video.duration_sec|duration_zh }}{% endif %}
-        {% if t.release_date %}· 发布 {{ t.release_date }}{% endif %}
+        {% if t.youtube_video.duration_sec %}<span class="meta-item">时长 {{ t.youtube_video.duration_sec|duration_zh }}</span>{% endif %}
+        {% if t.release_date %}<span class="meta-item">发布 {{ t.release_date }}</span>{% endif %}
       {% else %}
-        {% if t.release_date %}· 首播 {{ t.release_date }}{% endif %}
-        {% if t.upcoming_date %}· 下一集 {{ t.upcoming_date }}{% endif %}
+        {% if t.release_date %}<span class="meta-item">首播 {{ t.release_date }}</span>{% endif %}
+        {% if t.upcoming_date %}<span class="meta-item">下一集 {{ t.upcoming_date }}</span>{% endif %}
       {% endif %}
-      {% if t.zh_origin %}· <span class="tag">中文：{{ ZH_ORIGIN_ZH.get(t.zh_origin, t.zh_origin) }}</span>{% endif %}
+      {% if t.zh_origin %}<span class="tag">中文：{{ ZH_ORIGIN_ZH.get(t.zh_origin, t.zh_origin) }}</span>{% endif %}
     </div>
     {% if t.producers and t.kind != "video" %}<p class="meta">出品：{{ t.producers|join("、") }}</p>{% endif %}
     <div class="detail-tags">{{ theme_tags(t) }}</div>
@@ -49,7 +49,7 @@
 
     <div class="meta detail-links">
       {% for r in ratings %}
-        <span class="rating rating-pill">★ {{ r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes }} 人，截至 {{ r.confirmed_at|localtime("%Y-%m-%d") }}）</small></span>
+        <span class="rating rating-pill{% if r.source == 'imdb' %} rating-pill-imdb{% endif %}">★ {{ "IMDb" if r.source == "imdb" else r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes|votes_zh }} 人，截至 {{ r.confirmed_at|localtime("%Y-%m-%d") }}）</small></span>
       {% endfor %}
       {% if t.kind == "video" and t.youtube_video %}
         {% if t.youtube_video.view_count is not none %}<span class="rating rating-pill">{{ t.youtube_video.view_count|views_zh }}</span>{% endif %}
@@ -58,6 +58,7 @@
       {% for name, url in refs.items() %}
         <a class="ext-pill" href="{{ url }}" target="_blank" rel="noopener">{{ name }} ↗</a>
       {% endfor %}
+      {{ copy_btn(t) }}
     </div>
   </div>
   </div>
