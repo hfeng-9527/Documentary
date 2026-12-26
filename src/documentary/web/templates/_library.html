@@ -56,6 +56,9 @@
         <strong>全 {{ se.episode_count or x.total or "—" }} 集</strong>
         {% if se.subtitle %}<span class="muted">· {{ se.subtitle }}</span>{% endif %}
         {% if se.air_date %}<span class="muted">· 首播 {{ se.air_date }}</span>{% endif %}
+        {% if jf_info and jf_info.episode_count_by_season.get(se.id) %}
+          <span class="tag t-included">Jellyfin 已入库 {{ jf_info.episode_count_by_season[se.id] }} 集</span>
+        {% endif %}
       </div>
       {% if t.tracking_status == "included" %}
         {{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#library", "整部片源") }}
@@ -69,13 +72,21 @@
       <div class="ep-cards">
       {% for ep in se.episodes %}
         <article class="ep-card">
-          {{ episode_still(ep, se, t, show_season=False) }}
+          <a class="ep-still-link" href="/episode/{{ ep.id }}"
+             hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
+             title="查看本集详情">
+            {{ episode_still(ep, se, t, show_season=False) }}
+          </a>
           <div class="ep-card-body">
             <div class="ep-card-head">
               <div class="ep-title">
-                <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
-                {{ ep.display_name }}
+                <a class="ep-title-link" href="/episode/{{ ep.id }}"
+                   hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">
+                  <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
+                  {{ ep.display_name }}
+                </a>
                 {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">{{ ep.air_date or "" }}{% if ep.runtime_min %} · {{ ep.runtime_min }}m{% endif %}</span>
             </div>
@@ -125,6 +136,9 @@
           <strong>第 {{ se.season_number }} 季</strong>
           {% if se.subtitle %}<span class="muted">· {{ se.subtitle }}</span>{% endif %}
           <span class="muted">· {{ se.air_date or "—" }} · {{ se.episode_count or active_season.total or "—" }} 集</span>
+          {% if jf_info and jf_info.episode_count_by_season.get(se.id) %}
+            <span class="tag t-included">Jellyfin 已入库 {{ jf_info.episode_count_by_season[se.id] }} 集</span>
+          {% endif %}
         </div>
       </summary>
       <div class="season-active-bar">
@@ -143,13 +157,21 @@
         <div class="ep-cards">
         {% for ep in se.episodes %}
           <article class="ep-card">
-            {{ episode_still(ep, se, t, show_season=False) }}
+            <a class="ep-still-link" href="/episode/{{ ep.id }}"
+               hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
+               title="查看本集详情">
+              {{ episode_still(ep, se, t, show_season=False) }}
+            </a>
             <div class="ep-card-body">
               <div class="ep-card-head">
                 <div class="ep-title">
-                  <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
-                  {{ ep.display_name }}
+                  <a class="ep-title-link" href="/episode/{{ ep.id }}"
+                     hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">
+                    <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
+                    {{ ep.display_name }}
+                  </a>
                   {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                  {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
                 </div>
                 <span class="muted ep-date">{{ ep.air_date or "" }}{% if ep.runtime_min %} · {{ ep.runtime_min }}m{% endif %}</span>
               </div>
@@ -235,12 +257,20 @@
       <div class="ep-cards">
       {% for item in ep_items %}{% set ep = item.episode %}{% set se = item.season %}
         <article class="ep-card">
-          {{ episode_still(ep, se, t, show_season=True) }}
+          <a class="ep-still-link" href="/episode/{{ ep.id }}"
+             hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
+             title="查看本集详情">
+            {{ episode_still(ep, se, t, show_season=True) }}
+          </a>
           <div class="ep-card-body">
             <div class="ep-card-head">
               <div class="ep-title">
-                {{ ep.display_name }}
+                <a class="ep-title-link" href="/episode/{{ ep.id }}"
+                   hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">
+                  {{ ep.display_name }}
+                </a>
                 {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">
                 {{ ep.air_date or (se.air_date.year if se.air_date else "—") }} · 第 {{ se.season_number }} 季 E{{ "%02d"|format(ep.episode_number) }}
@@ -332,13 +362,21 @@
       <div class="ep-cards">
       {% for ep in se.episodes %}
         <article class="ep-card">
-          {{ episode_still(ep, se, t, show_season=False) }}
+          <a class="ep-still-link" href="/episode/{{ ep.id }}"
+             hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
+             title="查看本集详情">
+            {{ episode_still(ep, se, t, show_season=False) }}
+          </a>
           <div class="ep-card-body">
             <div class="ep-card-head">
               <div class="ep-title">
-                <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
-                {{ ep.display_name }}
+                <a class="ep-title-link" href="/episode/{{ ep.id }}"
+                   hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">
+                  <span class="ep-code">E{{ "%02d"|format(ep.episode_number) }}</span>
+                  {{ ep.display_name }}
+                </a>
                 {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}<span class="en-sub">{{ ep.name_en }}</span>{% endif %}
+                {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">{{ ep.air_date or "" }}</span>
             </div>

@@ -1,0 +1,139 @@
+{
+  "TotalRecordCount": 14,
+  "Items": [
+    {
+      "Id": "jf-series-101",
+      "Type": "Series",
+      "Name": "地球脉动 第三季（Jellyfin译名）",
+      "OriginalTitle": "Planet Earth III",
+      "Overview": "来自家用媒体库的完整中文简介，探索地球最后一片荒野。",
+      "ProductionYear": 2023,
+      "ProviderIds": { "Tmdb": "900101", "Imdb": "tt9001010" },
+      "Path": "/media/docs/Planet Earth III"
+    },
+    {
+      "Id": "jf-season-101-1",
+      "Type": "Season",
+      "Name": "第 1 季",
+      "SeriesId": "jf-series-101",
+      "IndexNumber": 1,
+      "ProviderIds": {},
+      "Path": "/media/docs/Planet Earth III/Season 01"
+    },
+    {
+      "Id": "jf-ep-101-1-1",
+      "Type": "Episode",
+      "Name": "海岸奇观",
+      "Overview": "海岸线是地球上变化最剧烈的边界。",
+      "SeriesId": "jf-series-101",
+      "SeasonId": "jf-season-101-1",
+      "ParentIndexNumber": 1,
+      "IndexNumber": 1,
+      "ProviderIds": {},
+      "Path": "/media/docs/Planet Earth III/Season 01/S01E01.mkv"
+    },
+    {
+      "Id": "jf-series-102",
+      "Type": "Series",
+      "Name": "Hidden Ocean",
+      "ProductionYear": 2022,
+      "ProviderIds": { "Imdb": "tt9001020" },
+      "Path": "/media/docs/Hidden Ocean"
+    },
+    {
+      "Id": "jf-ep-102-1-1",
+      "Type": "Episode",
+      "Name": "Deep Trench",
+      "SeriesId": "jf-series-102",
+      "IndexNumber": 1,
+      "ProviderIds": {},
+      "Path": "/media/docs/Hidden Ocean/E01.mkv"
+    },
+    {
+      "Id": "jf-series-nova",
+      "Type": "Series",
+      "Name": "新星科普（NOVA）",
+      "OriginalTitle": "NOVA",
+      "Overview": "PBS 旗舰科学探索栏目。",
+      "ProductionYear": 1974,
+      "ProviderIds": { "Tmdb": "3562" },
+      "Path": "/media/docs/NOVA"
+    },
+    {
+      "Id": "jf-ep-nova-52-1",
+      "Type": "Episode",
+      "Name": "木星深空探测器",
+      "Overview": "聚焦木卫二冰下海洋的深空任务。",
+      "SeriesId": "jf-series-nova",
+      "ParentIndexNumber": 52,
+      "IndexNumber": 1,
+      "ProviderIds": {},
+      "Path": "/media/docs/NOVA/S52E01.mkv"
+    },
+    {
+      "Id": "jf-ep-nova-52-2",
+      "Type": "Episode",
+      "Name": "English Only Episode Title",
+      "Overview": "English only overview should not overwrite zh.",
+      "SeriesId": "jf-series-nova",
+      "ParentIndexNumber": 52,
+      "IndexNumber": 2,
+      "ProviderIds": {},
+      "Path": "/media/docs/NOVA/S52E02.mkv"
+    },
+    {
+      "Id": "jf-movie-800101",
+      "Type": "Movie",
+      "Name": "深海孤帆",
+      "Overview": "单人横渡大西洋的真实纪录长片。",
+      "ProductionYear": 2021,
+      "ProviderIds": { "Tmdb": "800101" },
+      "Path": "/media/docs/DeepSolo.mkv"
+    },
+    {
+      "Id": "jf-movie-outside",
+      "Type": "Movie",
+      "Name": "Regular Action Movie",
+      "ProductionYear": 2024,
+      "ProviderIds": { "Tmdb": "9999999", "Imdb": "tt9999999" },
+      "Path": "/media/movies/Action.mkv"
+    },
+    {
+      "Id": "jf-series-outside",
+      "Type": "Series",
+      "Name": "Regular Drama Show",
+      "ProductionYear": 2023,
+      "ProviderIds": { "Tmdb": "8888888" },
+      "Path": "/media/tv/Drama"
+    },
+    {
+      "Id": "jf-ep-outside-1-1",
+      "Type": "Episode",
+      "Name": "Pilot",
+      "SeriesId": "jf-series-outside",
+      "ParentIndexNumber": 1,
+      "IndexNumber": 1,
+      "ProviderIds": {},
+      "Path": "/media/tv/Drama/S01E01.mkv"
+    },
+    {
+      "Id": "jf-unmatched-series",
+      "Type": "Series",
+      "Name": "自制航拍合集 <script>alert(1)</script>",
+      "Overview": "没有刮削编号的本地纪录片合集。",
+      "ProductionYear": 2024,
+      "ProviderIds": {},
+      "Path": "/media/docs/LocalDrone"
+    },
+    {
+      "Id": "jf-unmatched-ep-1",
+      "Type": "Episode",
+      "Name": "第一集 高原湖泊",
+      "SeriesId": "jf-unmatched-series",
+      "ParentIndexNumber": 1,
+      "IndexNumber": 1,
+      "ProviderIds": {},
+      "Path": "/media/docs/LocalDrone/S01E01.mkv"
+    }
+  ]
+}

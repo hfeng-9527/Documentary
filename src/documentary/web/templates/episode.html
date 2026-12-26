@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% from "_macros.html" import lib_buttons, source_badge, tracking_badge %}
+{% block title %}{{ ep.display_name }} · {{ t.display_title }} · 纪录片跟踪{% endblock %}
+{% block content %}
+<nav class="ep-breadcrumb muted">
+  <a href="/title/{{ t.id }}">{{ t.display_title }}</a>
+  <span>/</span>
+  <a href="/title/{{ t.id }}?{% if t.per_episode %}view=season&{% endif %}season={{ se.season_number }}#library">第 {{ se.season_number }} 季</a>
+  <span>/</span>
+  <span>第 {{ ep.episode_number }} 集</span>
+</nav>
+
+<section class="card ep-detail-hero">
+  <div class="ep-detail-media">
+    {% if ep.still_path %}
+      <img class="ep-detail-still" src="{{ STILL_LARGE_BASE }}{{ ep.still_path }}" alt="{{ ep.display_name }}">
+    {% elif se.poster_path %}
+      <img class="ep-detail-still is-fallback" src="{{ POSTER_LARGE_BASE }}{{ se.poster_path }}" alt="">
+    {% elif t.backdrop_path %}
+      <img class="ep-detail-still is-fallback" src="{{ STILL_LARGE_BASE }}{{ t.backdrop_path }}" alt="">
+    {% elif t.poster_path %}
+      <img class="ep-detail-still is-fallback" src="{{ POSTER_LARGE_BASE }}{{ t.poster_path }}" alt="">
+    {% else %}
+      <div class="ep-detail-still typo-cover tone-other">
+        <span class="typo-name">S{{ "%02d"|format(se.season_number) }}E{{ "%02d"|format(ep.episode_number) }}</span>
+      </div>
+    {% endif %}
+    <span class="ep-badge-code">S{{ "%02d"|format(se.season_number) }} · E{{ "%02d"|format(ep.episode_number) }}</span>
+    {% if ep.runtime_min %}<span class="ep-badge-dur">{{ ep.runtime_min }} 分钟</span>{% endif %}
+  </div>
+
+  <div class="ep-detail-body">
+    <h1>{{ ep.display_name }}</h1>
+    {% if ep.name_zh and ep.name_en and ep.name_zh != ep.name_en %}
+      <p class="en-sub-block">{{ ep.name_en }}</p>
+    {% endif %}
+    <div class="meta">
+      <span>所属：<a href="/title/{{ t.id }}">{{ t.display_title }}</a></span>
+      {{ source_badge(t) }}
+      {{ tracking_badge(t.tracking_status) }}
+      <span>· 首播 {{ ep.air_date or (se.air_date.year if se.air_date else "—") }}</span>
+      {% if ep.runtime_min %}<span>· {{ ep.runtime_min }} 分钟</span>{% endif %}
+      {% if ep.zh_origin %}· <span class="tag">中文：{{ ZH_ORIGIN_ZH.get(ep.zh_origin, ep.zh_origin) }}</span>{% endif %}
+    </div>
+
+    <div class="detail-tags">
+      {% for eth in ep_themes %}<span class="tag theme">{{ eth.name }}</span>{% endfor %}
+      {% if not ep_themes %}<span class="tag">未分类</span>{% endif %}
+    </div>
+
+    <div class="detail-overview">
+      {% if ep.overview_zh %}
+        <p class="overview-text">{{ ep.overview_zh }}</p>
+        {% if ep.overview %}
+          <details class="overview-en-fold"><summary>查看英文原文</summary><p class="overview-text muted">{{ ep.overview }}</p></details>
+        {% endif %}
+      {% elif ep.overview %}
+        <p class="overview-text">{{ ep.overview }}</p>
+      {% else %}
+        <p class="muted">（暂无单集简介）</p>
+      {% endif %}
+    </div>
+
+    <div class="meta detail-links">
+      {% for name, url in links.items() %}
+        <a class="ext-pill" href="{{ url }}" target="_blank" rel="noopener">{{ name }} ↗</a>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="card ep-detail-controls" id="ep-controls">
+  <div class="ep-nav-strip" style="margin-top:0;">
+    {% if prev_ep %}
+      <a class="btn-sm btn-ghost" href="/episode/{{ prev_ep.id }}">
+        ← 上一集：S{{ "%02d"|format(prev_ep.season.season_number) }}E{{ "%02d"|format(prev_ep.episode_number) }} {{ prev_ep.display_name }}
+      </a>
+    {% else %}
+      <span class="muted">← 已是首集</span>
+    {% endif %}
+    <a class="btn-sm btn-ghost" href="/title/{{ t.id }}?{% if t.per_episode %}view=season&{% endif %}season={{ se.season_number }}#library">返回所属剧集</a>
+    {% if next_ep %}
+      <a class="btn-sm btn-ghost" href="/episode/{{ next_ep.id }}">
+        下一集：S{{ "%02d"|format(next_ep.season.season_number) }}E{{ "%02d"|format(next_ep.episode_number) }} {{ next_ep.display_name }} →
+      </a>
+    {% else %}
+      <span class="muted">已是最新集 →</span>
+    {% endif %}
+  </div>
+
+  <div class="season-active-bar" style="margin-top:.85rem;">
+    <div class="season-active-info">
+      {% if t.per_episode %}
+        <strong>本集片源状态</strong>
+        <span class="libsum l-{{ ep.library_status or 'missing' }}">{{ LIBRARY_ZH.get(ep.library_status or 'missing', '未入库') }}</span>
+      {% else %}
+        <strong>所属第 {{ se.season_number }} 季片源状态</strong>
+        {% if t.tracking_status == 'included' %}
+          <span class="libsum l-{{ se.library_status or 'missing' }}">{{ LIBRARY_ZH.get(se.library_status or 'missing', '未入库') }}</span>
+        {% else %}
+          <span class="muted">（所属作品收录后可标片源）</span>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% if t.tracking_status == "included" %}
+      {% if t.per_episode %}
+        {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#ep-controls", extra={"scope": "episode_page"}) }}
+      {% else %}
+        {{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#ep-controls", "整季标记", extra={"scope": "episode_page", "episode_id": ep.id}) }}
+      {% endif %}
+    {% endif %}
+  </div>
+
+  <div class="decision-tools">
+    <details class="inline-tool" open>
+      <summary>编辑本集中文名 / 简介</summary>
+      <form class="zh-edit-form" method="post" action="/episode/{{ ep.id }}/zh">
+        <input type="hidden" name="scope" value="episode_page">
+        <label>中文集名
+          <input name="name_zh" value="{{ ep.name_zh or '' }}" placeholder="输入或修正简体中文集名">
+        </label>
+        <label>中文简介
+          <textarea name="overview_zh" rows="4" placeholder="输入简体中文简介（保存后锁定为 manual，不被 Jellyfin 或翻译覆盖）">{{ ep.overview_zh or '' }}</textarea>
+        </label>
+        <button type="submit" class="ok">保存中文信息</button>
+      </form>
+    </details>
+
+    <details class="inline-tool">
+      <summary>修改本集主题标签{% if ep_confirmed %} ✓（已人工确认）{% endif %}</summary>
+      <form method="post" action="/episode/{{ ep.id }}/themes">
+        <input type="hidden" name="scope" value="episode_page">
+        {% set emine = ep_themes|map(attribute="key")|list %}
+        <div class="themegrid">
+        {% for th in themes %}
+          <label class="{{ 'parent' if not th.parent_key }}"><input type="checkbox" name="themes" value="{{ th.key }}" {% if th.key in emine %}checked{% endif %}> {{ th.name }}</label>
+        {% endfor %}
+        </div>
+        <button type="submit" class="ok">保存主题</button>
+      </form>
+    </details>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Jellyfin 匹配与状态历史</h2>
+  {% if jf_ep or jf_se or jf_title %}
+    <ul class="jf-mini-list">
+      {% for j in jf_ep %}
+        <li>
+          <span class="tag t-included">本集精确命中</span>
+          <strong>{{ j.name }}</strong>
+          <span class="muted">
+            · 方式：{{ MATCH_METHOD_ZH.get(j.match_method, j.match_method or '自动') }}
+            {% if j.last_seen_at %}· 最近同步 {{ j.last_seen_at|localtime("%Y-%m-%d %H:%M") }}{% endif %}
+            {% if not j.present %}· <strong style="color:var(--bad);">已从 Jellyfin 移除</strong>{% endif %}
+          </span>
+          {% if j.path %}<div class="jf-path muted">路径：<code>{{ j.path }}</code></div>{% endif %}
+        </li>
+      {% endfor %}
+      {% for j in jf_se %}
+        <li>
+          <span class="tag t-included">所属季命中</span>
+          <strong>{{ j.name }}</strong>
+          <span class="muted">· {{ j.item_type }} · {{ MATCH_METHOD_ZH.get(j.match_method, j.match_method or '自动') }}</span>
+        </li>
+      {% endfor %}
+      {% if not jf_ep and not jf_se and jf_title %}
+        <li>
+          <span class="tag">所属剧集在库</span>
+          <strong>{{ jf_title[0].name }}</strong>
+          <span class="muted">· 本集暂未在 Jellyfin 中检测到</span>
+        </li>
+      {% endif %}
+    </ul>
+  {% else %}
+    <p class="muted">Jellyfin 库中暂未匹配到本集记录。</p>
+  {% endif %}
+
+  {% if events %}
+    <h3 style="margin-top:1rem;">片源变更历史</h3>
+    <table>
+      <thead><tr><th>时间</th><th>对象</th><th>变化</th><th>来源</th><th>理由</th></tr></thead>
+      <tbody>
+      {% for e in events %}
+        <tr>
+          <td>{{ e.at|localtime("%Y-%m-%d %H:%M") }}</td>
+          <td>{{ "本集" if e.entity_type == "episode" else "所属季" }}</td>
+          <td>{{ LIBRARY_ZH.get(e.old_value, e.old_value or "—") }} → {{ LIBRARY_ZH.get(e.new_value, e.new_value) }}</td>
+          <td>{{ ACTOR_ZH.get(e.actor, e.actor) }}{% if e.run_id %} · 任务 #{{ e.run_id }}{% endif %}</td>
+          <td>{{ e.reason or "" }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</section>
+{% endblock %}

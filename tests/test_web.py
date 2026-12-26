@@ -7,6 +7,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 from tmdb_mock import FakeTmdb
 
+from documentary import __version__
 from documentary.core.config import load_catalog
 from documentary.core.db import make_engine, record_run, upgrade
 from documentary.core.models import Brand, Episode, ExternalRef, Season, StatusEvent, Title
@@ -42,7 +43,7 @@ def test_index_shows_config_and_runs(settings):
     engine.dispose()
     r = TestClient(create_app(settings)).get("/")
     assert r.status_code == 200
-    assert "v0.2.6" in r.text
+    assert f"v{__version__}" in r.text
     assert "通过" in r.text and "brands.yaml" in r.text
     assert "check-config" in r.text and "成功" in r.text
     assert "还没有采集过数据" in r.text

@@ -8,11 +8,15 @@ from logging.handlers import RotatingFileHandler
 
 from documentary.core.config import Settings
 
-_SECRET = re.compile(r"\b(api_key|apikey|access_token|token|key)=([^&\s]+)", re.IGNORECASE)
+_SECRET = re.compile(
+    r"\b(api_key|apikey|access_token|token|key)=(\"[^\"]*\"|[^&\s]+)", re.IGNORECASE
+)
+_HEADER_SECRET = re.compile(r"\b(x-emby-token)\s*[:=]\s*([^\r\n,\s]+)", re.IGNORECASE)
 
 
 def redact(text: str) -> str:
-    return _SECRET.sub(r"\1=***", text)
+    text = _SECRET.sub(r"\1=***", text)
+    return _HEADER_SECRET.sub(r"\1: ***", text)
 
 
 class RedactFilter(logging.Filter):

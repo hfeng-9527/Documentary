@@ -1,0 +1,26 @@
+{% if not results %}
+  <p class="muted" style="margin:.4rem 0 0;font-size:.84rem;">未在本库找到匹配“{{ q }}”的作品，可换用英文关键词或点击“忽略”。</p>
+{% else %}
+  <div class="jf-candidates">
+    {% for t in results %}
+      <form class="jf-cand-row" method="post" action="/jellyfin/item/{{ item.id }}/bind"
+            hx-post="/jellyfin/item/{{ item.id }}/bind" hx-target="#jf-item-{{ item.id }}" hx-swap="outerHTML">
+        <input type="hidden" name="title_id" value="{{ t.id }}">
+        <div class="jf-cand-info">
+          <a href="/title/{{ t.id }}" target="_blank" rel="noopener"><strong>{{ t.display_title }}</strong></a>
+          {% if t.title_en and t.title_en != t.display_title %}<span class="en-sub">{{ t.title_en }}</span>{% endif %}
+          <span class="muted">· {{ t.year or "—" }} · {{ KINDS.get(t.kind, t.kind) }} · {{ TRACKING_ZH.get(t.tracking_status, t.tracking_status) }}</span>
+        </div>
+        <div class="jf-cand-controls">
+          {% if item.item_type in ("Season", "Episode") and t.kind == "series" %}
+            <input type="number" name="season_number" value="{{ item.season_number if item.season_number is not none else '' }}" placeholder="季" class="jf-num" min="1" aria-label="季号">
+          {% endif %}
+          {% if item.item_type == "Episode" and t.kind == "series" %}
+            <input type="number" name="episode_number" value="{{ item.episode_number if item.episode_number is not none else '' }}" placeholder="集" class="jf-num" min="1" aria-label="集号">
+          {% endif %}
+          <button type="submit" class="ok btn-sm">绑定并标已入库</button>
+        </div>
+      </form>
+    {% endfor %}
+  </div>
+{% endif %}

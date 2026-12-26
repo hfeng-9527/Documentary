@@ -17,6 +17,9 @@
         <a href="/titles?tab=youtube" class="{% if nav_path == '/titles' and nav_tab == 'youtube' %}on{% endif %}">YouTube</a>
         <a href="/to-download" class="{% if nav_path == '/to-download' %}on{% endif %}">待下载</a>
         <a href="/review" class="{% if nav_path == '/review' %}on{% endif %}">审核{% if pending_badge %}<span class="nav-pill">{{ pending_badge }}</span>{% endif %}</a>
+        {% if jf_unmatched_badge or nav_path == '/jellyfin/unmatched' %}
+        <a href="/jellyfin/unmatched" class="{% if nav_path == '/jellyfin/unmatched' %}on{% endif %}">未匹配{% if jf_unmatched_badge %}<span class="nav-pill">{{ jf_unmatched_badge }}</span>{% endif %}</a>
+        {% endif %}
         <a href="/" class="{% if nav_path == '/' %}on{% endif %}">概览</a>
       </nav>
       <form class="search" action="/search" method="get">

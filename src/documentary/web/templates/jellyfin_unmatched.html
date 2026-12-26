@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block title %}Jellyfin 对齐与未匹配处理 · 纪录片跟踪{% endblock %}
+{% block content %}
+<section class="slate-head">
+  <div class="eyebrow">家庭媒体库 · Jellyfin 只读对齐</div>
+  <h1>Jellyfin 未匹配与绑定管理</h1>
+  <p class="muted" style="margin:.35rem 0 0;font-size:.9rem;">
+    仅展示没有 TMDB / IMDb 编号的条目（有编号但不在本库的普通电影已静默跳过）。手工绑定或忽略后会自动记住，后续同步不再重复提示。
+  </p>
+  <div class="stats" style="margin-top:.85rem;">
+    <a href="/jellyfin/unmatched?show=unmatched" class="{% if show == 'unmatched' %}stat-warn{% endif %}"><b>{{ jf_counts.unmatched }}</b>待处理未匹配</a>
+    <a href="/jellyfin/unmatched?show=matched"><b>{{ jf_counts.matched }}</b>已匹配绑定</a>
+    <a href="/jellyfin/unmatched?show=ignored"><b>{{ jf_counts.ignored }}</b>已忽略</a>
+    <a href="/to-download"><b>{{ jf_counts.total_present }}</b>Jellyfin 扫描总数</a>
+  </div>
+</section>
+
+{% if last_sync %}
+<section class="card" style="padding:.8rem 1.15rem;">
+  <div class="section-head" style="margin-bottom:0;">
+    <span class="muted">
+      最近同步：<strong>{{ last_sync.finished_at|localtime }}</strong>
+      · <span class="status {{ last_sync.status }}">{{ STATUS_ZH.get(last_sync.status, last_sync.status) }}</span>
+      {% set st = last_sync.stats or {} %}
+      {% if st %}
+        · 命中作品 {{ st.get("matched_titles", 0) }} / 季 {{ st.get("matched_seasons", 0) }} / 集 {{ st.get("matched_episodes", 0) }}
+        · 自动收录 {{ st.get("promoted_included", 0) }} · 新增已入库 {{ st.get("library_marked_have", 0) }}
+        · 中文对齐 {{ st.get("zh_titles_updated", 0) + st.get("zh_episodes_updated", 0) }}
+      {% endif %}
+    </span>
+    <div class="view-tabs">
+      <a class="chip {% if show == 'unmatched' %}on{% endif %}" href="/jellyfin/unmatched?show=unmatched">待处理（{{ jf_counts.unmatched }}）</a>
+      <a class="chip {% if show == 'matched' %}on{% endif %}" href="/jellyfin/unmatched?show=matched">已匹配（{{ jf_counts.matched }}）</a>
+      <a class="chip {% if show == 'ignored' %}on{% endif %}" href="/jellyfin/unmatched?show=ignored">已忽略（{{ jf_counts.ignored }}）</a>
+    </div>
+  </div>
+</section>
+{% else %}
+<section class="card">
+  <p class="muted" style="margin:0;">还没有执行过 Jellyfin 只读同步。配置好 <code>.env</code> 的 <code>JELLYFIN_URL</code> 与 <code>JELLYFIN_API_KEY</code> 后运行 <code>uv run doc sync-jellyfin --dry-run</code> 预演。</p>
+</section>
+{% endif %}
+
+{% if not entries %}
+  <p class="empty">
+    {% if show == 'unmatched' %}太好了！当前没有无编号的未匹配条目需要处理。
+    {% elif show == 'ignored' %}当前没有已忽略的条目。
+    {% else %}当前还没有已匹配的 Jellyfin 条目。{% endif %}
+  </p>
+{% else %}
+  <div class="jf-list">
+  {% for entry in entries %}{% set it = entry.item %}
+    <article class="card jf-card" id="jf-item-{{ it.id }}">
+      <div class="jf-card-head">
+        <div>
+          <span class="tag">{{ it.item_type }}</span>
+          <strong>{{ it.name }}</strong>
+          {% if it.year %}<span class="muted">（{{ it.year }}）</span>{% endif %}
+          {% if it.original_title and it.original_title != it.name %}
+            <span class="en-sub">{{ it.original_title }}</span>
+          {% endif %}
+          {% if it.season_number is not none %}
+            <span class="tag">S{{ "%02d"|format(it.season_number) }}{% if it.episode_number is not none %}E{{ "%02d"|format(it.episode_number) }}{% endif %}</span>
+          {% endif %}
+        </div>
+        <div class="jf-meta muted">
+          {% if it.match_method %}<span class="tag t-included">匹配：{{ MATCH_METHOD_ZH.get(it.match_method, it.match_method) }}</span>{% endif %}
+          {% if it.tmdb_id %}<code>TMDB:{{ it.tmdb_id }}</code>{% endif %}
+          {% if it.imdb_id %}<code>IMDb:{{ it.imdb_id }}</code>{% endif %}
+        </div>
+      </div>
+
+      {% if it.overview %}
+        <p class="jf-ov muted">{{ it.overview }}</p>
+      {% endif %}
+      {% if it.path %}
+        <p class="jf-path muted" title="{{ it.path }}">路径：<code>{{ it.path }}</code></p>
+      {% endif %}
+
+      {% if entry.children %}
+        <details class="jf-children">
+          <summary>包含 {{ entry.children|length }} 条下属未匹配季/集（绑定主剧时自动级联对齐）</summary>
+          <ul>
+            {% for ch in entry.children[:30] %}
+              <li>
+                <span class="tag">{{ ch.item_type }}</span>
+                {% if ch.season_number is not none %}S{{ "%02d"|format(ch.season_number) }}{% if ch.episode_number is not none %}E{{ "%02d"|format(ch.episode_number) }}{% endif %} · {% endif %}
+                {{ ch.name }}
+              </li>
+            {% endfor %}
+            {% if entry.children|length > 30 %}
+              <li class="muted">… 其余 {{ entry.children|length - 30 }} 条省略</li>
+            {% endif %}
+          </ul>
+        </details>
+      {% endif %}
+
+      {% if show == 'unmatched' %}
+        <div class="jf-actions">
+          <form class="jf-search-form"
+                hx-get="/jellyfin/search-targets"
+                hx-target="#jf-results-{{ it.id }}"
+                hx-swap="innerHTML">
+            <input type="hidden" name="item_id" value="{{ it.id }}">
+            <input type="search" name="q" value="{{ it.name }}" placeholder="搜本库中英文片名以手工绑定…" aria-label="搜本库片名">
+            <button type="submit" class="btn-sm">搜索候选作品</button>
+          </form>
+          <form class="inline-form" method="post" action="/jellyfin/item/{{ it.id }}/ignore"
+                hx-post="/jellyfin/item/{{ it.id }}/ignore" hx-target="#jf-item-{{ it.id }}" hx-swap="outerHTML">
+            <button type="submit" class="btn-sm">忽略（记住不再提示）</button>
+          </form>
+        </div>
+        <div id="jf-results-{{ it.id }}" class="jf-results"></div>
+
+      {% elif show == 'ignored' %}
+        <div class="jf-actions">
+          <form class="inline-form" method="post" action="/jellyfin/item/{{ it.id }}/unignore"
+                hx-post="/jellyfin/item/{{ it.id }}/unignore" hx-target="#jf-item-{{ it.id }}" hx-swap="outerHTML">
+            <button type="submit" class="btn-sm">取消忽略，放回待处理</button>
+          </form>
+        </div>
+
+      {% else %}
+        <div class="jf-actions">
+          <div class="muted">
+            已对应：
+            {% if entry.target_episode %}
+              <a href="/title/{{ entry.target_title.id }}">{{ entry.target_title.display_title }}</a>
+              · <a href="/episode/{{ entry.target_episode.id }}">S{{ "%02d"|format(entry.target_season.season_number) }}E{{ "%02d"|format(entry.target_episode.episode_number) }} {{ entry.target_episode.display_name }}</a>
+            {% elif entry.target_season %}
+              <a href="/title/{{ entry.target_title.id }}?season={{ entry.target_season.season_number }}#library">{{ entry.target_title.display_title }} · 第 {{ entry.target_season.season_number }} 季</a>
+            {% elif entry.target_title %}
+              <a href="/title/{{ entry.target_title.id }}">{{ entry.target_title.display_title }}</a>
+            {% else %}
+              <code>{{ it.entity_type }}#{{ it.entity_id }}</code>
+            {% endif %}
+          </div>
+          {% if it.match_method == 'manual' %}
+          <form class="inline-form" method="post" action="/jellyfin/item/{{ it.id }}/unbind"
+                hx-post="/jellyfin/item/{{ it.id }}/unbind" hx-target="#jf-item-{{ it.id }}" hx-swap="outerHTML">
+            <button type="submit" class="btn-sm">解除手工绑定</button>
+          </form>
+          {% endif %}
+        </div>
+      {% endif %}
+    </article>
+  {% endfor %}
+  </div>
+{% endif %}
+{% endblock %}

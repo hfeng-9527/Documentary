@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from tmdb_mock import FakeTmdb
 from youtube_mock import FakeYoutube
 
+from documentary import __version__
 from documentary.core.config import load_catalog
 from documentary.core.db import _alembic_config, make_engine, upgrade
 from documentary.core.models import Episode, ExternalRef, Season, Title
@@ -387,7 +388,7 @@ def test_v025_channels_evergreen_hub_dedup_drawer_and_in_context_review(tmdb_set
         # 确保 [hidden] 强制隐藏抽屉且 style.css 带版本号防缓存
         r_css = client.get("/static/style.css")
         assert r_css.status_code == 200 and "[hidden] { display: none !important; }" in r_css.text
-        assert "style.css?v=0.2.6" in r_tv.text
+        assert f"style.css?v={__version__}" in r_tv.text
 
         # 5. 详情页首屏顺手审核 + 原地解锁片源 + 连审下一部
         r_detail = client.get(f"/title/{pe2_id}", params={"r_source": "brand:UK-2"})

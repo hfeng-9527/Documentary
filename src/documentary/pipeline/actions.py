@@ -8,10 +8,24 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from documentary.core.models import Episode, EpisodeTheme, Season, Theme, Title, TitleTheme
+from documentary.core.models import (
+    Episode,
+    EpisodeTheme,
+    ExternalRef,
+    JellyfinItem,
+    Season,
+    Theme,
+    Title,
+    TitleTheme,
+)
+from documentary.pipeline.jellyfin import (
+    apply_zh_from_jellyfin_episode,
+    apply_zh_from_jellyfin_title,
+)
 from documentary.pipeline.prescreen import EXCLUDE, INCLUDE
 from documentary.pipeline.states import (
     EXCLUDED,
+    HAVE,
     INCLUDED,
     PENDING,
     TRACKING_ZH,
@@ -114,6 +128,183 @@ def update_zh(
     title.title_zh = tzh
     title.overview_zh = ozh
     title.zh_origin = MANUAL if (tzh or ozh) else None
+    s.flush()
+
+
+def update_episode_zh(
+    s: Session,
+    episode: Episode,
+    *,
+    name_zh: str | None = None,
+    overview_zh: str | None = None,
+) -> None:
+    """人工编辑单集中文名/简介，锁定 zh_origin=manual（后续自动同步/翻译不覆盖）。"""
+    nzh = (name_zh or "").strip() or None
+    ozh = (overview_zh or "").strip() or None
+    episode.name_zh = nzh
+    episode.overview_zh = ozh
+    episode.zh_origin = MANUAL if (nzh or ozh) else None
+    s.flush()
+
+
+def _upsert_jellyfin_ref(
+    s: Session, jellyfin_id: str, entity_type: str, entity_id: int, method: str = MANUAL
+) -> None:
+    ref = s.scalar(
+        select(ExternalRef).where(
+            ExternalRef.source == "jellyfin", ExternalRef.external_id == jellyfin_id
+        )
+    )
+    if ref is None:
+        s.add(
+            ExternalRef(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                source="jellyfin",
+                external_id=jellyfin_id,
+                match_method=method,
+            )
+        )
+    else:
+        ref.entity_type = entity_type
+        ref.entity_id = entity_id
+        ref.match_method = method
+
+
+def bind_jellyfin_item(
+    s: Session,
+    item: JellyfinItem,
+    title: Title,
+    *,
+    season_number: int | None = None,
+    episode_number: int | None = None,
+) -> None:
+    """人工将无编号 Jellyfin 条目绑定到指定作品（可选季/集），记忆绑定并同步收录/入库/中文。"""
+    reason = "Jellyfin 未匹配手工绑定"
+    item.ignored = False
+    item.match_method = MANUAL
+
+    eff_season = season_number if season_number is not None else item.season_number
+    eff_episode = episode_number if episode_number is not None else item.episode_number
+    if eff_season is None and len(title.seasons) == 1 and item.item_type in ("Season", "Episode"):
+        eff_season = title.seasons[0].season_number
+
+    target_se = (
+        next((se for se in title.seasons if se.season_number == eff_season), None)
+        if eff_season is not None
+        else None
+    )
+    target_ep = (
+        next((ep for ep in target_se.episodes if ep.episode_number == eff_episode), None)
+        if (target_se is not None and eff_episode is not None)
+        else None
+    )
+
+    if title.tracking_status != INCLUDED:
+        set_tracking(s, title, INCLUDED, reason=reason, actor=MANUAL)
+
+    if target_ep is not None and (item.item_type == "Episode" or episode_number is not None):
+        item.entity_type = "episode"
+        item.entity_id = target_ep.id
+        _upsert_jellyfin_ref(s, item.jellyfin_id, "episode", target_ep.id, MANUAL)
+        if title.per_episode:
+            set_library(s, target_ep, HAVE, actor=MANUAL, reason=reason)
+        elif target_se is not None:
+            set_library(s, target_se, HAVE, actor=MANUAL, reason=reason)
+        apply_zh_from_jellyfin_episode(target_ep, item.name, item.overview)
+    elif target_se is not None and (
+        item.item_type in ("Season", "Episode") or season_number is not None
+    ):
+        item.entity_type = "season"
+        item.entity_id = target_se.id
+        _upsert_jellyfin_ref(s, item.jellyfin_id, "season", target_se.id, MANUAL)
+        if not title.per_episode:
+            set_library(s, target_se, HAVE, actor=MANUAL, reason=reason)
+    else:
+        item.entity_type = "title"
+        item.entity_id = title.id
+        _upsert_jellyfin_ref(s, item.jellyfin_id, "title", title.id, MANUAL)
+        apply_zh_from_jellyfin_title(title, item.name, item.overview)
+        if title.kind != "series":
+            set_library(s, title, HAVE, actor=MANUAL, reason=reason)
+        else:
+            # 若绑定的是 Series，顺带把库内已缓存的子季/子集立刻级联对齐
+            children = list(
+                s.scalars(
+                    select(JellyfinItem).where(
+                        JellyfinItem.parent_jellyfin_id == item.jellyfin_id,
+                        JellyfinItem.present.is_(True),
+                        JellyfinItem.ignored.is_(False),
+                    )
+                )
+            )
+            seasons_map = {se.season_number: se for se in title.seasons}
+            matched_any_child = False
+            for ch in children:
+                ch_se_num = ch.season_number
+                if ch_se_num is None and len(title.seasons) == 1:
+                    ch_se_num = title.seasons[0].season_number
+                se = seasons_map.get(ch_se_num) if ch_se_num is not None else None
+                if se is None:
+                    continue
+                if ch.item_type == "Episode" and ch.episode_number is not None:
+                    ep = next(
+                        (e for e in se.episodes if e.episode_number == ch.episode_number), None
+                    )
+                    if ep is not None:
+                        ch.entity_type = "episode"
+                        ch.entity_id = ep.id
+                        ch.match_method = "parent"
+                        _upsert_jellyfin_ref(s, ch.jellyfin_id, "episode", ep.id, "id")
+                        if title.per_episode:
+                            set_library(s, ep, HAVE, actor=MANUAL, reason=reason)
+                        else:
+                            set_library(s, se, HAVE, actor=MANUAL, reason=reason)
+                        apply_zh_from_jellyfin_episode(ep, ch.name, ch.overview)
+                        matched_any_child = True
+                        continue
+                ch.entity_type = "season"
+                ch.entity_id = se.id
+                ch.match_method = "parent"
+                _upsert_jellyfin_ref(s, ch.jellyfin_id, "season", se.id, "id")
+                if not title.per_episode:
+                    set_library(s, se, HAVE, actor=MANUAL, reason=reason)
+                matched_any_child = True
+            if not matched_any_child and not title.per_episode and len(title.seasons) == 1:
+                set_library(s, title.seasons[0], HAVE, actor=MANUAL, reason=reason)
+    s.flush()
+
+
+def ignore_jellyfin_item(s: Session, item: JellyfinItem, *, ignored: bool = True) -> None:
+    """将无编号 Jellyfin 条目标记为忽略（或取消忽略），后续同步自动记住。"""
+    item.ignored = ignored
+    if ignored:
+        item.entity_type = None
+        item.entity_id = None
+        item.match_method = None
+        ref = s.scalar(
+            select(ExternalRef).where(
+                ExternalRef.source == "jellyfin", ExternalRef.external_id == item.jellyfin_id
+            )
+        )
+        if ref is not None:
+            s.delete(ref)
+    s.flush()
+
+
+def unbind_jellyfin_item(s: Session, item: JellyfinItem) -> None:
+    """解除 Jellyfin 条目的手工绑定，使其回到未匹配列表（不自动删除已有片源状态）。"""
+    item.entity_type = None
+    item.entity_id = None
+    item.match_method = None
+    item.ignored = False
+    ref = s.scalar(
+        select(ExternalRef).where(
+            ExternalRef.source == "jellyfin", ExternalRef.external_id == item.jellyfin_id
+        )
+    )
+    if ref is not None:
+        s.delete(ref)
     s.flush()
 
 
