@@ -44,6 +44,8 @@ class FakeTmdb:
             return f"season-{m[1]}-{m[2]}"
         if m := re.fullmatch(r"/tv/(\d+)", path):
             return f"tv-{m[1]}"
+        if m := re.fullmatch(r"/movie/(\d+)", path):
+            return f"movie-{m[1]}"
         return None
 
     def transport(self) -> httpx.MockTransport:

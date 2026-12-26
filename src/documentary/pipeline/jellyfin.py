@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,17 +23,23 @@ import httpx
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, selectinload
 
-from documentary.core.config import Settings
+from documentary.core.config import Catalog, Settings
+from documentary.core.http import SourceError
 from documentary.core.models import (
+    Brand,
     Episode,
     ExternalRef,
     JellyfinItem,
+    Rating,
     Season,
     StatusEvent,
+    Theme,
     Title,
+    TitleTheme,
     utcnow,
 )
 from documentary.core.raw import RawStore
+from documentary.pipeline.prescreen import screen
 from documentary.pipeline.states import HAVE, INCLUDED, MISSING, set_library, set_tracking
 from documentary.sources.jellyfin import (
     Jellyfin,
@@ -41,8 +48,10 @@ from documentary.sources.jellyfin import (
     load_snapshot,
     save_snapshot,
 )
+from documentary.sources.tmdb import Tmdb, TmdbMovie, TmdbSeries
 
 JELLYFIN_ACTOR = "jellyfin"
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -78,8 +87,12 @@ class JellyfinSyncResult:
     unmatched_items: int = 0
     ignored_items: int = 0
     skipped_outside: int = 0
+    imported_films: int = 0
+    imported_series: int = 0
+    tmdb_requests: int = 0
 
     previews: list[MatchPreview] = field(default_factory=list)
+    imported_labels: list[str] = field(default_factory=list)
     unmatched_names: list[str] = field(default_factory=list)
     reverted_labels: list[str] = field(default_factory=list)
 
@@ -102,6 +115,9 @@ class JellyfinSyncResult:
             "unmatched_items": self.unmatched_items,
             "ignored_items": self.ignored_items,
             "skipped_outside": self.skipped_outside,
+            "imported_films": self.imported_films,
+            "imported_series": self.imported_series,
+            "tmdb_requests": self.tmdb_requests,
             "empty_library": self.empty_library,
         }
 
@@ -153,11 +169,14 @@ def sync_jellyfin(
     settings: Settings,
     *,
     dry_run: bool = False,
+    import_missing_docs: bool = False,
+    catalog: Catalog | None = None,
     run_id: int | None = None,
     save_snapshot_path: Path | None = None,
     from_snapshot_path: Path | None = None,
     progress: Callable[[str], None] = lambda _msg: None,
     transport: httpx.BaseTransport | None = None,
+    tmdb_transport: httpx.BaseTransport | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> JellyfinSyncResult:
     """拉取（或从快照加载）Jellyfin 条目，执行精确对齐、状态同步、中文对齐与安全回退。"""
@@ -192,6 +211,19 @@ def sync_jellyfin(
         return result
 
     with Session(engine) as s:
+        if import_missing_docs:
+            _import_missing_docs_from_tmdb(
+                s,
+                settings,
+                items,
+                result,
+                catalog=catalog,
+                dry_run=dry_run,
+                run_id=run_id,
+                progress=progress,
+                tmdb_transport=tmdb_transport,
+                sleep=sleep,
+            )
         _reconcile(s, items, result, run_id=run_id)
         if dry_run:
             s.rollback()
@@ -199,6 +231,296 @@ def sync_jellyfin(
             s.commit()
 
     return result
+
+
+def _import_missing_docs_from_tmdb(
+    s: Session,
+    settings: Settings,
+    items: list[JellyfinMediaItem],
+    result: JellyfinSyncResult,
+    *,
+    catalog: Catalog | None,
+    dry_run: bool,
+    run_id: int | None,
+    progress: Callable[[str], None],
+    tmdb_transport: httpx.BaseTransport | None,
+    sleep: Callable[[float], None] | None,
+) -> None:
+    """将 Jellyfin 里 Genres 含“纪录/Documentary”且带 TMDB ID、但本库尚无记录的片源从 TMDB 建档。"""
+    existing_tmdb = set(
+        s.scalars(select(ExternalRef.external_id).where(ExternalRef.source == "tmdb"))
+    )
+    existing_imdb = {
+        x.lower()
+        for x in s.scalars(select(ExternalRef.external_id).where(ExternalRef.source == "imdb"))
+    }
+    ignored_jf_ids = set(
+        s.scalars(select(JellyfinItem.jellyfin_id).where(JellyfinItem.ignored.is_(True)))
+    )
+
+    candidates: list[JellyfinMediaItem] = []
+    seen_ext: set[str] = set()
+    for item in items:
+        if item.item_type not in ("Movie", "Series"):
+            continue
+        if item.jellyfin_id in ignored_jf_ids or item.youtube_id:
+            continue
+        if not item.is_documentary or not item.tmdb_id or not item.tmdb_id.isdigit():
+            continue
+        prefix = "movie" if item.item_type == "Movie" else "tv"
+        ext = f"{prefix}/{item.tmdb_id}"
+        if ext in existing_tmdb or ext in seen_ext:
+            continue
+        if item.imdb_id and item.imdb_id.lower() in existing_imdb:
+            continue
+        seen_ext.add(ext)
+        candidates.append(item)
+
+    if not candidates:
+        return
+
+    if dry_run:
+        for item in candidates:
+            if item.item_type == "Movie":
+                result.imported_films += 1
+            else:
+                result.imported_series += 1
+            yr = f" ({item.year})" if item.year else ""
+            result.imported_labels.append(
+                f"[{item.item_type}] {item.name}{yr} (tmdb:{item.tmdb_id})"
+            )
+        return
+
+    theme_ids = {t.key: t.id for t in s.scalars(select(Theme))}
+    brands = list(s.scalars(select(Brand)))
+    rules = catalog.rules if catalog else None
+    theme_names = catalog.theme_names() if catalog else {}
+
+    with RawStore(settings.raw_db_path) as raw:
+        tmdb = Tmdb(settings, raw, transport=tmdb_transport, sleep=sleep)
+        try:
+            for item in candidates:
+                tmdb_num = int(item.tmdb_id or "0")
+                progress(
+                    f"从 TMDB 建档 Jellyfin 已有纪录片：{item.name} ({item.item_type}/{tmdb_num})…"
+                )
+                try:
+                    if item.item_type == "Movie":
+                        mv = tmdb.movie(tmdb_num)
+                        _create_title_from_tmdb_movie(
+                            s,
+                            mv,
+                            theme_ids=theme_ids,
+                            rules=rules,
+                            theme_names=theme_names,
+                            run_id=run_id,
+                        )
+                        result.imported_films += 1
+                    else:
+                        tv = tmdb.series(tmdb_num)
+                        _create_title_from_tmdb_series(
+                            s,
+                            tv,
+                            brands=brands,
+                            theme_ids=theme_ids,
+                            rules=rules,
+                            theme_names=theme_names,
+                            run_id=run_id,
+                        )
+                        result.imported_series += 1
+                    yr = f" ({item.year})" if item.year else ""
+                    result.imported_labels.append(
+                        f"[{item.item_type}] {item.name}{yr} (tmdb:{tmdb_num})"
+                    )
+                except SourceError as e:
+                    if e.fatal:
+                        raise
+                    log.warning("从 TMDB 建档 %s (%s) 失败，跳过：%s", item.name, tmdb_num, e)
+        finally:
+            result.tmdb_requests = tmdb.requests
+            tmdb.close()
+    s.flush()
+
+
+def _create_title_from_tmdb_movie(
+    s: Session,
+    mv: TmdbMovie,
+    *,
+    theme_ids: dict[str, int],
+    rules,
+    theme_names: dict[str, str],
+    run_id: int | None,
+) -> Title:
+    title = Title(
+        kind="film",
+        title_en=mv.title_en,
+        title_zh=mv.title_zh,
+        title_original=mv.original_title,
+        original_language=mv.original_language,
+        year=mv.release_date.year if mv.release_date else None,
+        release_date=mv.release_date,
+        overview_en=mv.overview_en,
+        overview_zh=mv.overview_zh,
+        runtime_min=mv.runtime_min,
+        producers=[name for _, name in mv.companies if name],
+        discovered_via="jellyfin",
+        tracking_status="",
+        library_status=MISSING,
+        poster_path=mv.poster_path,
+        backdrop_path=mv.backdrop_path,
+        zh_origin="tmdb" if (mv.title_zh or mv.overview_zh) else None,
+    )
+    s.add(title)
+    set_tracking(
+        s,
+        title,
+        INCLUDED,
+        reason="Jellyfin 已有纪录长片自动建档",
+        actor=JELLYFIN_ACTOR,
+        run_id=run_id,
+    )
+    s.flush()
+    _add_ref_if_absent(s, "title", title.id, "tmdb", f"movie/{mv.tmdb_id}")
+    if mv.imdb_id:
+        _add_ref_if_absent(s, "title", title.id, "imdb", mv.imdb_id)
+    if mv.vote_count:
+        s.add(
+            Rating(
+                entity_type="title",
+                entity_id=title.id,
+                source="tmdb",
+                score=mv.vote_average,
+                votes=mv.vote_count,
+            )
+        )
+    if rules is not None:
+        # 复用 prescreen 对关键词和文本提取主题标签
+        fake_tv = TmdbSeries(
+            tmdb_id=mv.tmdb_id,
+            name_en=mv.title_en,
+            name_zh=mv.title_zh,
+            original_name=mv.original_title,
+            original_language=mv.original_language,
+            first_air_date=mv.release_date,
+            overview_en=mv.overview_en,
+            overview_zh=mv.overview_zh,
+            companies=mv.companies,
+            genre_ids=mv.genre_ids,
+            keywords=mv.keywords,
+        )
+        sc = screen(fake_tv, rules, theme_names)
+        for key, origin in sc.themes.items():
+            tid = theme_ids.get(key)
+            if tid:
+                title.themes.append(TitleTheme(theme_id=tid, origin=origin, confirmed=False))
+    return title
+
+
+def _create_title_from_tmdb_series(
+    s: Session,
+    tv: TmdbSeries,
+    *,
+    brands: list[Brand],
+    theme_ids: dict[str, int],
+    rules,
+    theme_names: dict[str, str],
+    run_id: int | None,
+) -> Title:
+    tv_nets = {nid for nid, _ in tv.networks}
+    tv_comps = {cid for cid, _ in tv.companies}
+    brand = next(
+        (
+            b
+            for b in brands
+            if (tv_nets & set(b.tmdb_networks or [])) or (tv_comps & set(b.tmdb_companies or []))
+        ),
+        None,
+    )
+    title = Title(
+        kind="series",
+        title_en=tv.name_en,
+        title_zh=tv.name_zh,
+        title_original=tv.original_name,
+        original_language=tv.original_language,
+        year=tv.first_air_date.year if tv.first_air_date else None,
+        release_date=tv.first_air_date,
+        overview_en=tv.overview_en,
+        overview_zh=tv.overview_zh,
+        brand_id=brand.id if brand else None,
+        producers=[name for _, name in tv.companies if name],
+        discovered_via="jellyfin",
+        tracking_status="",
+        upcoming_date=tv.next_air_date,
+        poster_path=tv.poster_path,
+        backdrop_path=tv.backdrop_path,
+        zh_origin="tmdb" if (tv.name_zh or tv.overview_zh) else None,
+    )
+    s.add(title)
+    set_tracking(
+        s,
+        title,
+        INCLUDED,
+        reason="Jellyfin 已有纪录剧集自动建档",
+        actor=JELLYFIN_ACTOR,
+        run_id=run_id,
+    )
+    s.flush()
+    _add_ref_if_absent(s, "title", title.id, "tmdb", f"tv/{tv.tmdb_id}")
+    if tv.imdb_id:
+        _add_ref_if_absent(s, "title", title.id, "imdb", tv.imdb_id)
+    if tv.vote_count:
+        s.add(
+            Rating(
+                entity_type="title",
+                entity_id=title.id,
+                source="tmdb",
+                score=tv.vote_average,
+                votes=tv.vote_count,
+            )
+        )
+    if rules is not None:
+        sc = screen(tv, rules, theme_names, brand_default=(brand.default_themes if brand else ()))
+        for key, origin in sc.themes.items():
+            tid = theme_ids.get(key)
+            if tid:
+                title.themes.append(TitleTheme(theme_id=tid, origin=origin, confirmed=False))
+    for ts in tv.seasons:
+        if ts.number == 0:
+            continue
+        se = Season(
+            season_number=ts.number,
+            name=ts.name,
+            air_date=ts.air_date,
+            episode_count=ts.episode_count,
+            poster_path=ts.poster_path,
+            overview_en=ts.overview,
+            library_status=MISSING,
+        )
+        title.seasons.append(se)
+        s.flush()
+        if ts.tmdb_id:
+            _add_ref_if_absent(s, "season", se.id, "tmdb", f"season/{ts.tmdb_id}")
+    return title
+
+
+def _add_ref_if_absent(
+    s: Session, entity_type: str, entity_id: int, source: str, external_id: str
+) -> None:
+    exists = s.scalar(
+        select(ExternalRef.id).where(
+            ExternalRef.source == source, ExternalRef.external_id == external_id
+        )
+    )
+    if exists is None:
+        s.add(
+            ExternalRef(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                source=source,
+                external_id=external_id,
+                match_method="source",
+            )
+        )
 
 
 def _reconcile(

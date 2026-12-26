@@ -23,7 +23,7 @@ INCLUDE_ITEM_TYPES = "Movie,Series,Season,Episode"
 ALLOWED_ITEM_TYPES = frozenset({"Movie", "Series", "Season", "Episode"})
 ITEM_FIELDS = (
     "ProviderIds,Overview,Path,ProductionYear,PremiereDate,"
-    "ParentIndexNumber,IndexNumber,SeriesId,SeasonId,SeriesName,OriginalTitle"
+    "ParentIndexNumber,IndexNumber,SeriesId,SeasonId,SeriesName,OriginalTitle,Genres"
 )
 PAGE_SIZE = 500
 MAX_PAGES = 200  # 最多拉取 100,000 条，防异常死循环
@@ -55,12 +55,17 @@ class JellyfinMediaItem:
     tmdb_id: str | None = None
     imdb_id: str | None = None
     youtube_id: str | None = None
+    genres: list[str] = field(default_factory=list)
     path: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_external_id(self) -> bool:
         return bool(self.tmdb_id or self.imdb_id or self.youtube_id)
+
+    @property
+    def is_documentary(self) -> bool:
+        return any(kw in g.lower() for g in self.genres for kw in ("documentary", "纪录", "紀錄"))
 
 
 def parse_item(d: dict[str, Any]) -> JellyfinMediaItem | None:
@@ -104,6 +109,7 @@ def parse_item(d: dict[str, Any]) -> JellyfinMediaItem | None:
     else:
         parent_id = _s(d.get("ParentId"))
 
+    genres = [str(g).strip() for g in (d.get("Genres") or []) if str(g).strip()]
     return JellyfinMediaItem(
         jellyfin_id=jid,
         item_type=item_type,
@@ -119,6 +125,7 @@ def parse_item(d: dict[str, Any]) -> JellyfinMediaItem | None:
         tmdb_id=tmdb_id,
         imdb_id=imdb_id,
         youtube_id=youtube_id,
+        genres=genres,
         path=_s(d.get("Path")),
         raw=d,
     )
