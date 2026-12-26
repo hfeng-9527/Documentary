@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     tmdb_api_key: str | None = None
     youtube_api_key: str | None = None
+    jellyfin_url: str | None = None
+    jellyfin_api_key: str | None = None
 
     @field_validator("data_dir", "config_dir")
     @classmethod
@@ -48,10 +50,22 @@ class Settings(BaseSettings):
             raise ValueError("要以 http:// 或 socks5:// 开头，例如 http://127.0.0.1:10808")
         return v
 
-    @field_validator("tmdb_api_key", "youtube_api_key", mode="before")
+    @field_validator("tmdb_api_key", "youtube_api_key", "jellyfin_api_key", mode="before")
     @classmethod
     def _blank_is_none(cls, v: Any) -> Any:
         return v.strip() or None if isinstance(v, str) else v
+
+    @field_validator("jellyfin_url", mode="before")
+    @classmethod
+    def _check_jellyfin_url(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        s = str(v).strip().rstrip("/")
+        if not s:
+            return None
+        if not s.startswith(("http://", "https://")):
+            raise ValueError("要以 http:// 或 https:// 开头，例如 http://your-jellyfin-host:8096")
+        return s
 
     @field_validator("log_level", mode="before")
     @classmethod

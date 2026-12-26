@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -59,6 +60,13 @@ def check_config_cmd() -> None:
     typer.echo(f"TMDB key：{'已设置' if settings.tmdb_api_key else '未设置（采集 TMDB 时需要）'}")
     typer.echo(
         f"YouTube key：{'已设置' if settings.youtube_api_key else '未设置（采集 YouTube 时需要）'}"
+    )
+    typer.echo(
+        f"Jellyfin 地址：{'已设置' if settings.jellyfin_url else '未设置（同步 Jellyfin 时需要）'}"
+    )
+    typer.echo(
+        "Jellyfin key："
+        + ("已设置" if settings.jellyfin_api_key else "未设置（同步 Jellyfin 时需要）")
     )
     typer.echo("")
 
@@ -442,6 +450,113 @@ def sync_episodes_cmd(
         typer.secho("dry-run：没有写数据库", fg="yellow")
     else:
         typer.secho("✓ 分集与剧照同步完成", fg="green")
+
+
+@app.command("sync-jellyfin")
+def sync_jellyfin_cmd(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只读拉取并演练匹配，列出变更明细，不写数据库")
+    ] = False,
+    save_snapshot: Annotated[
+        Path | None, typer.Option("--save-snapshot", help="将拉取到的原始条目另存为离线快照 JSON")
+    ] = None,
+    from_snapshot: Annotated[
+        Path | None, typer.Option("--from-snapshot", help="从本地快照 JSON 离线回放（不连网）")
+    ] = None,
+) -> None:
+    """只读同步家庭 Jellyfin 媒体库：按 TMDB/IMDb 精确编号对齐入库状态与中文译名。"""
+    from documentary.core.http import SourceError
+    from documentary.pipeline.jellyfin import sync_jellyfin
+
+    settings = _settings()
+    if not db_status(settings).up_to_date:
+        typer.secho("✗ 数据库未初始化或需要升级，先运行 uv run doc db upgrade", fg="red", err=True)
+        raise typer.Exit(1)
+
+    engine = make_engine(settings)
+    params = {
+        "dry_run": dry_run,
+        "from_snapshot": str(from_snapshot) if from_snapshot else None,
+        "save_snapshot": str(save_snapshot) if save_snapshot else None,
+    }
+    try:
+        if dry_run:
+            res = sync_jellyfin(
+                engine,
+                settings,
+                dry_run=True,
+                save_snapshot_path=save_snapshot,
+                from_snapshot_path=from_snapshot,
+                progress=typer.echo,
+            )
+        else:
+            with record_run(engine, "sync-jellyfin", params=params) as run:
+                try:
+                    res = sync_jellyfin(
+                        engine,
+                        settings,
+                        dry_run=False,
+                        run_id=run.id,
+                        save_snapshot_path=save_snapshot,
+                        from_snapshot_path=from_snapshot,
+                        progress=typer.echo,
+                    )
+                except SourceError as e:
+                    run.stats = {"fatal": str(e)}
+                    raise
+                run.stats = res.stats()
+    except SourceError as e:
+        typer.secho(f"✗ {e}", fg="red", err=True)
+        raise typer.Exit(1) from None
+    finally:
+        engine.dispose()
+
+    _print_jellyfin(res)
+
+
+def _print_jellyfin(res) -> None:
+    if res.empty_library:
+        typer.secho("⚠ Jellyfin 返回 0 条媒体记录，为保护已有标记未执行任何回退。", fg="yellow")
+        return
+
+    if res.dry_run and res.previews:
+        typer.echo(f"\n—— 精确匹配明细（共 {len(res.previews)} 条，展示前 40 条）——")
+        for pv in res.previews[:40]:
+            flags = [f"方式:{pv.method}"]
+            if pv.promoted_from:
+                flags.append(f"自动收录(原:{pv.promoted_from})")
+            if pv.marked_have:
+                flags.append("标已入库")
+            if pv.zh_updated:
+                flags.append("同步中文")
+            typer.echo(f"  [{pv.jf_type}] {pv.jf_name} → {pv.target_label}  ({', '.join(flags)})")
+        if len(res.previews) > 40:
+            typer.echo(f"  … 其余 {len(res.previews) - 40} 条省略")
+
+    if res.unmatched_names:
+        typer.echo(f"\n—— 无编号待处理条目（顶层 {len(res.unmatched_names)} 条，展示前 20 条）——")
+        for name in res.unmatched_names[:20]:
+            typer.echo(f"  · {name}")
+
+    if res.reverted_labels:
+        typer.echo(f"\n—— 已从 Jellyfin 移除并回退未入库（{len(res.reverted_labels)} 条）——")
+        for lab in res.reverted_labels[:20]:
+            typer.echo(f"  · {lab}")
+
+    typer.echo(
+        f"\n汇总（请求 {res.requests} 次，拉取 {res.fetched} 条）：\n"
+        f"  精确命中：作品 {res.matched_titles} / 季 {res.matched_seasons}"
+        f" / 集 {res.matched_episodes}（复用手工绑定 {res.manual_reused}）\n"
+        f"  状态变更：自动收录 {res.promoted_included} / 新增已入库 {res.library_marked_have}"
+        f" / 移除回退 {res.library_reverted_missing}\n"
+        f"  中文对齐：作品 {res.zh_titles_updated} / 单集 {res.zh_episodes_updated}\n"
+        f"  未匹配待处理 {res.unmatched_items} / 已忽略 {res.ignored_items}"
+        f" / 库外影片跳过 {res.skipped_outside}"
+    )
+    if res.dry_run:
+        typer.secho("dry-run：没有写数据库", fg="yellow")
+    else:
+        typer.secho("✓ Jellyfin 只读对齐完成", fg="green")
 
 
 @app.command()

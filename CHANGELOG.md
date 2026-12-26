@@ -2,6 +2,26 @@
 
 每个版本写：新增了什么、修了什么、需要你手动做的事。
 
+## v0.3.0 — 阶段 3：Jellyfin 只读对齐、译名同步与单集详情
+
+**新增**
+- **Jellyfin 只读精准对齐（`sources/jellyfin.py`、`pipeline/jellyfin.py`、`doc sync-jellyfin`）**：
+  - 局域网 / 私有专网直连（`abroad=False`，不走境外代理），通过 `Authorization: MediaBrowser Token="..."` 认证且日志全程脱敏
+  - 严格按 TMDB / IMDb 编号精确匹配作品、季与集（`movie/` 与 `tv/` 独立隔离，库外普通电影静默跳过）；支持 `--dry-run` 预演、`--save-snapshot` 与 `--from-snapshot` 离线回放
+  - 遵循“以 Jellyfin 库内已有为最优先”：凡精确命中，自动将作品转为「已收录（`included`）」并将对应作品/季/集标为「已入库（`have`）」（`status_event.actor = jellyfin`）；人工标记的 `have` 永不被自动回退，且空库返回自动触发安全熔断
+  - 按 `manual > jellyfin > tmdb > llm` 逐字段对齐 Jellyfin 已有中文片名/单集名与简介，不拿英文或空串覆盖已有 TMDB 中文
+- **未匹配手工绑定与记忆页（`/jellyfin/unmatched`）**：
+  - 新增 Alembic `0005` 迁移与 `jellyfin_item` 表（不重建 `title` 表，完整保留 `title_fts` 触发器）
+  - 仅收纳无编号条目并按父剧折叠子季/集；支持站内搜索候选作品手工绑定（级联对齐子季/集）或标记忽略，后续同步自动记忆复用
+  - 在 `概览` 页展示同步摘要与未匹配入口，有待处理未匹配时在顶栏与 `待下载` 展示角标链接
+- **单集详情抽屉与独立详情页（`/episode/{id}/drawer`、`/episode/{id}`、`POST /episode/{id}/zh`）**：
+  - 长青栏目与普通剧全部 4 种分集视图均支持点击剧照或单集标题弹出右侧单集详情抽屉（不丢滚动位置）及进入独立单集详情页
+  - 展示高清剧照、无截断中英文简介、TMDB / IMDb 直链、上一集/下一集切换、人工编辑中文（锁定 `zh_origin = manual`）、改主题标签、片源状态标记及 Jellyfin 匹配与变更历史
+
+**需要你做的**
+- 在主机 `.env`（权限 `600`）配置 `JELLYFIN_URL` 与只读 `JELLYFIN_API_KEY`
+- 升级前冷备 `documentary.db` 与 `raw.db`，运行 `uv sync`、`uv run doc db upgrade`、`uv run doc sync-jellyfin --dry-run` 人工核对后再正式同步
+
 ## v0.2.6 — 热修：修复侧滑预览抽屉默认显示且无法关闭的 CSS 缺陷
 
 **修复**

@@ -17,7 +17,10 @@ from documentary.core.models import (
     Channel,
     Episode,
     EpisodeTheme,
+    ExternalRef,
+    JellyfinItem,
     Rating,
+    Run,
     Season,
     SeriesWatch,
     StatusEvent,
@@ -991,3 +994,320 @@ def all_channels(s: Session, *, include_disabled: bool = False) -> list[Channel]
     if not include_disabled:
         q = q.where(Channel.enabled.is_(True))
     return list(s.scalars(q.order_by(Channel.name)))
+
+
+# ---------- Jellyfin 未匹配页与匹配状态查询 ----------
+
+
+def _classify_jellyfin_rows(rows: list[JellyfinItem]) -> dict:
+    """将当前 present=True 的 JellyfinItem 归类为未匹配（按父剧聚合）、已忽略与已匹配。"""
+    by_jf_id = {r.jellyfin_id: r for r in rows}
+
+    matched: list[JellyfinItem] = []
+    ignored: list[JellyfinItem] = []
+    raw_unmatched: list[JellyfinItem] = []
+
+    for r in rows:
+        if r.entity_id is not None and r.entity_type is not None:
+            matched.append(r)
+            continue
+        parent = by_jf_id.get(r.parent_jellyfin_id) if r.parent_jellyfin_id else None
+        if r.ignored or (parent is not None and parent.ignored):
+            if r.ignored:
+                ignored.append(r)
+            continue
+        # 有 TMDB/IMDb 编号或父剧有编号的属于库外普通影片，不进未匹配页
+        if r.tmdb_id or r.imdb_id:
+            continue
+        if parent is not None and (
+            parent.tmdb_id or parent.imdb_id or parent.entity_id is not None
+        ):
+            continue
+        raw_unmatched.append(r)
+
+    # 顶层未匹配项：Movie/Series/Video 单独列卡，其下属未匹配 Season/Episode 折叠在 children 内
+    unmatched_ids = {r.jellyfin_id for r in raw_unmatched}
+    children_by_parent: dict[str, list[JellyfinItem]] = {}
+    top_unmatched: list[JellyfinItem] = []
+    for r in raw_unmatched:
+        if r.parent_jellyfin_id and r.parent_jellyfin_id in unmatched_ids:
+            children_by_parent.setdefault(r.parent_jellyfin_id, []).append(r)
+        else:
+            top_unmatched.append(r)
+
+    for chs in children_by_parent.values():
+        chs.sort(
+            key=lambda x: (
+                0 if x.item_type == "Season" else 1,
+                x.season_number or 0,
+                x.episode_number or 0,
+                x.name,
+            )
+        )
+    top_unmatched.sort(key=lambda x: (x.item_type != "Series", x.item_type != "Movie", x.name))
+    ignored.sort(key=lambda x: (x.item_type, x.name))
+    matched.sort(key=lambda x: (x.item_type != "Series", x.item_type != "Movie", x.name))
+
+    return {
+        "top_unmatched": top_unmatched,
+        "children_by_parent": children_by_parent,
+        "ignored": ignored,
+        "matched": matched,
+        "total_present": len(rows),
+    }
+
+
+def unmatched_jellyfin_count(s: Session) -> int:
+    rows = list(s.scalars(select(JellyfinItem).where(JellyfinItem.present.is_(True))))
+    if not rows:
+        return 0
+    return len(_classify_jellyfin_rows(rows)["top_unmatched"])
+
+
+def jellyfin_unmatched_page(s: Session, *, show: str = "unmatched") -> dict:
+    eff_show = show if show in ("unmatched", "ignored", "matched") else "unmatched"
+    rows = list(s.scalars(select(JellyfinItem).where(JellyfinItem.present.is_(True))))
+    classified = _classify_jellyfin_rows(rows)
+    last_sync = s.scalar(select(Run).where(Run.task == "sync-jellyfin").order_by(Run.id.desc()))
+
+    active_items: list[JellyfinItem] = (
+        classified["top_unmatched"]
+        if eff_show == "unmatched"
+        else classified["ignored"]
+        if eff_show == "ignored"
+        else classified["matched"]
+    )
+
+    # 批量加载已匹配目标实体，避免 N+1 查询
+    title_ids = {r.entity_id for r in active_items if r.entity_type == "title" and r.entity_id}
+    season_ids = {r.entity_id for r in active_items if r.entity_type == "season" and r.entity_id}
+    episode_ids = {r.entity_id for r in active_items if r.entity_type == "episode" and r.entity_id}
+
+    seasons_map = (
+        {
+            se.id: se
+            for se in s.scalars(
+                select(Season).options(selectinload(Season.title)).where(Season.id.in_(season_ids))
+            )
+        }
+        if season_ids
+        else {}
+    )
+    episodes_map = (
+        {
+            ep.id: ep
+            for ep in s.scalars(
+                select(Episode)
+                .options(selectinload(Episode.season).selectinload(Season.title))
+                .where(Episode.id.in_(episode_ids))
+            )
+        }
+        if episode_ids
+        else {}
+    )
+    titles_map = (
+        {
+            t.id: t
+            for t in s.scalars(
+                select(Title)
+                .options(selectinload(Title.brand), selectinload(Title.channel))
+                .where(Title.id.in_(title_ids))
+            )
+        }
+        if title_ids
+        else {}
+    )
+
+    entries = []
+    for item in active_items:
+        target_title = None
+        target_season = None
+        target_episode = None
+        if item.entity_type == "title" and item.entity_id in titles_map:
+            target_title = titles_map[item.entity_id]
+        elif item.entity_type == "season" and item.entity_id in seasons_map:
+            target_season = seasons_map[item.entity_id]
+            target_title = target_season.title
+        elif item.entity_type == "episode" and item.entity_id in episodes_map:
+            target_episode = episodes_map[item.entity_id]
+            target_season = target_episode.season
+            target_title = target_season.title
+        entries.append(
+            {
+                "item": item,
+                "children": classified["children_by_parent"].get(item.jellyfin_id, []),
+                "target_title": target_title,
+                "target_season": target_season,
+                "target_episode": target_episode,
+            }
+        )
+
+    return {
+        "show": eff_show,
+        "entries": entries,
+        "last_sync": last_sync,
+        "counts": {
+            "unmatched": len(classified["top_unmatched"]),
+            "ignored": len(classified["ignored"]),
+            "matched": len(classified["matched"]),
+            "total_present": classified["total_present"],
+        },
+    }
+
+
+def jellyfin_for_title(s: Session, title: Title) -> dict:
+    """作品详情页辅助：汇总匹配到该作品/季/集的 Jellyfin 条目计数与最新条目。"""
+    season_ids = [se.id for se in title.seasons]
+    episode_ids = [ep.id for se in title.seasons for ep in se.episodes]
+    conds = [(JellyfinItem.entity_type == "title") & (JellyfinItem.entity_id == title.id)]
+    if season_ids:
+        conds.append(
+            (JellyfinItem.entity_type == "season") & JellyfinItem.entity_id.in_(season_ids)
+        )
+    if episode_ids:
+        conds.append(
+            (JellyfinItem.entity_type == "episode") & JellyfinItem.entity_id.in_(episode_ids)
+        )
+    expr = conds[0]
+    for c in conds[1:]:
+        expr = expr | c
+    rows = list(s.scalars(select(JellyfinItem).where(expr, JellyfinItem.present.is_(True))))
+    return {
+        "items": rows,
+        "season_hits": {r.entity_id for r in rows if r.entity_type == "season"},
+        "episode_hits": {r.entity_id for r in rows if r.entity_type == "episode"},
+        "episode_count_by_season": _count_jf_episodes_by_season(title, rows),
+    }
+
+
+def _count_jf_episodes_by_season(title: Title, rows: list[JellyfinItem]) -> dict[int, int]:
+    ep_to_se = {ep.id: se.id for se in title.seasons for ep in se.episodes}
+    counts_map: dict[int, int] = {}
+    for r in rows:
+        if r.item_type != "Episode":
+            continue
+        if r.entity_type == "episode" and r.entity_id in ep_to_se:
+            sid = ep_to_se[r.entity_id]
+            counts_map[sid] = counts_map.get(sid, 0) + 1
+        elif r.entity_type == "season" and r.entity_id is not None:
+            counts_map[r.entity_id] = counts_map.get(r.entity_id, 0) + 1
+    return counts_map
+
+
+# ---------- 单集详情与相邻集查询 ----------
+
+
+def episode_detail(s: Session, episode_id: int) -> dict | None:
+    """加载单集完整详情、所属作品/季、上一集/下一集、外部直链、Jellyfin 匹配与状态历史。"""
+    ep = s.scalar(
+        select(Episode)
+        .options(
+            selectinload(Episode.themes).selectinload(EpisodeTheme.theme),
+            selectinload(Episode.season)
+            .selectinload(Season.title)
+            .options(
+                selectinload(Title.brand),
+                selectinload(Title.series_watch),
+                selectinload(Title.seasons).selectinload(Season.episodes),
+            ),
+        )
+        .where(Episode.id == episode_id)
+    )
+    if ep is None:
+        return None
+
+    se = ep.season
+    title = se.title
+
+    ordered_eps = [
+        e
+        for season in sorted(title.seasons, key=lambda x: x.season_number)
+        for e in sorted(season.episodes, key=lambda x: x.episode_number)
+    ]
+    idx = next((i for i, e in enumerate(ordered_eps) if e.id == ep.id), -1)
+    prev_ep = ordered_eps[idx - 1] if idx > 0 else None
+    next_ep = ordered_eps[idx + 1] if (0 <= idx < len(ordered_eps) - 1) else None
+
+    # 构造外部直链（TMDB 单集页 + IMDb 单集页）
+    links: dict[str, str] = {}
+    title_tmdb = s.scalar(
+        select(ExternalRef.external_id).where(
+            ExternalRef.entity_type == "title",
+            ExternalRef.entity_id == title.id,
+            ExternalRef.source == "tmdb",
+        )
+    )
+    if title_tmdb and title_tmdb.startswith("tv/"):
+        tv_id = title_tmdb.removeprefix("tv/")
+        links["TMDB 本集"] = (
+            f"https://www.themoviedb.org/tv/{tv_id}"
+            f"/season/{se.season_number}/episode/{ep.episode_number}"
+        )
+        links["TMDB 所属剧集"] = f"https://www.themoviedb.org/tv/{tv_id}"
+
+    ep_imdb = s.scalar(
+        select(ExternalRef.external_id).where(
+            ExternalRef.entity_type == "episode",
+            ExternalRef.entity_id == ep.id,
+            ExternalRef.source == "imdb",
+        )
+    )
+    if ep_imdb:
+        links["IMDb 本集"] = f"https://www.imdb.com/title/{ep_imdb}/"
+
+    # Jellyfin 匹配信息（本集精确匹配 + 所属季/作品匹配兜底）
+    ep_jf = list(
+        s.scalars(
+            select(JellyfinItem)
+            .where(JellyfinItem.entity_type == "episode", JellyfinItem.entity_id == ep.id)
+            .order_by(JellyfinItem.present.desc(), JellyfinItem.id.desc())
+        )
+    )
+    se_jf = list(
+        s.scalars(
+            select(JellyfinItem)
+            .where(
+                JellyfinItem.entity_type == "season",
+                JellyfinItem.entity_id == se.id,
+                JellyfinItem.present.is_(True),
+            )
+            .order_by(JellyfinItem.id.desc())
+        )
+    )
+    title_jf = list(
+        s.scalars(
+            select(JellyfinItem)
+            .where(
+                JellyfinItem.entity_type == "title",
+                JellyfinItem.entity_id == title.id,
+                JellyfinItem.present.is_(True),
+            )
+            .order_by(JellyfinItem.id.desc())
+        )
+    )
+
+    # 状态变更历史（长青栏目看 episode 事件，普通剧同时展示所属 season 的片源事件）
+    ev_cond = (StatusEvent.entity_type == "episode") & (StatusEvent.entity_id == ep.id)
+    if not title.per_episode:
+        ev_cond = ev_cond | (
+            (StatusEvent.entity_type == "season") & (StatusEvent.entity_id == se.id)
+        )
+    events = list(s.scalars(select(StatusEvent).where(ev_cond).order_by(StatusEvent.id.desc())))
+
+    ep_themes = sorted((et.theme for et in ep.themes), key=lambda th: th.sort)
+    confirmed = any(et.confirmed for et in ep.themes)
+
+    return {
+        "ep": ep,
+        "se": se,
+        "t": title,
+        "prev_ep": prev_ep,
+        "next_ep": next_ep,
+        "links": links,
+        "ep_themes": ep_themes,
+        "ep_confirmed": confirmed,
+        "jf_ep": ep_jf,
+        "jf_se": se_jf,
+        "jf_title": title_jf,
+        "events": events,
+    }

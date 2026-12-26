@@ -1,0 +1,706 @@
+"""Jellyfin 只读对齐管线（v0.3）。
+
+核心规则（已确认）：
+1. 仅按 TMDB / IMDb 编号精确匹配（不按标题猜测），库外普通影片静默跳过；
+   无编号条目写入 jellyfin_item 供网页 /jellyfin/unmatched 手工绑定或忽略并记忆。
+2. 一切以 Jellyfin 有的为最优先：凡精确命中，无论作品当前为何种跟踪状态，
+   一律自动转为 included（已收录）+ 对应作品/季/集标为 have（已入库），actor = jellyfin。
+3. 回退保护（data-model.md 第 3.2 节）：人工标记的 have 永不回退；仅 Jellyfin 自己标为 have
+   的条目在其从 Jellyfin 移除且本次全量拉取非空时回退为 missing。
+4. 中文译名与简介对齐（manual > jellyfin > tmdb > llm）：逐字段仅用含中文的内容写入非 manual 条目，
+   不拿英文或空串覆盖已有 TMDB 中文。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session, selectinload
+
+from documentary.core.config import Settings
+from documentary.core.models import (
+    Episode,
+    ExternalRef,
+    JellyfinItem,
+    Season,
+    StatusEvent,
+    Title,
+    utcnow,
+)
+from documentary.core.raw import RawStore
+from documentary.pipeline.states import HAVE, INCLUDED, MISSING, set_library, set_tracking
+from documentary.sources.jellyfin import (
+    Jellyfin,
+    JellyfinMediaItem,
+    has_cjk,
+    load_snapshot,
+    save_snapshot,
+)
+
+JELLYFIN_ACTOR = "jellyfin"
+
+
+@dataclass
+class MatchPreview:
+    jf_name: str
+    jf_type: str
+    target_label: str
+    method: str
+    promoted_from: str | None = None
+    marked_have: bool = False
+    zh_updated: bool = False
+
+
+@dataclass
+class JellyfinSyncResult:
+    dry_run: bool = False
+    server_name: str | None = None
+    server_version: str | None = None
+    requests: int = 0
+    snapshot_saved: str | None = None
+    empty_library: bool = False
+
+    fetched: int = 0
+    matched_titles: int = 0
+    matched_seasons: int = 0
+    matched_episodes: int = 0
+    manual_reused: int = 0
+    promoted_included: int = 0
+    library_marked_have: int = 0
+    library_reverted_missing: int = 0
+    zh_titles_updated: int = 0
+    zh_episodes_updated: int = 0
+    unmatched_items: int = 0
+    ignored_items: int = 0
+    skipped_outside: int = 0
+
+    previews: list[MatchPreview] = field(default_factory=list)
+    unmatched_names: list[str] = field(default_factory=list)
+    reverted_labels: list[str] = field(default_factory=list)
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "dry_run": self.dry_run,
+            "server_name": self.server_name,
+            "server_version": self.server_version,
+            "requests": self.requests,
+            "fetched": self.fetched,
+            "matched_titles": self.matched_titles,
+            "matched_seasons": self.matched_seasons,
+            "matched_episodes": self.matched_episodes,
+            "manual_reused": self.manual_reused,
+            "promoted_included": self.promoted_included,
+            "library_marked_have": self.library_marked_have,
+            "library_reverted_missing": self.library_reverted_missing,
+            "zh_titles_updated": self.zh_titles_updated,
+            "zh_episodes_updated": self.zh_episodes_updated,
+            "unmatched_items": self.unmatched_items,
+            "ignored_items": self.ignored_items,
+            "skipped_outside": self.skipped_outside,
+            "empty_library": self.empty_library,
+        }
+
+
+def apply_zh_from_jellyfin_title(title: Title, name: str | None, overview: str | None) -> bool:
+    """按 manual > jellyfin > tmdb > llm 规则对齐作品中文片名与简介。返回是否有字段变化。"""
+    if title.zh_origin == "manual":
+        return False
+    cjk_name = has_cjk(name)
+    cjk_ov = has_cjk(overview)
+    if not cjk_name and not cjk_ov:
+        return False
+    changed = False
+    if cjk_name and name and title.title_zh != name:
+        title.title_zh = name
+        changed = True
+    if cjk_ov and overview and title.overview_zh != overview:
+        title.overview_zh = overview
+        changed = True
+    if title.zh_origin != JELLYFIN_ACTOR:
+        title.zh_origin = JELLYFIN_ACTOR
+        changed = True
+    return changed
+
+
+def apply_zh_from_jellyfin_episode(ep: Episode, name: str | None, overview: str | None) -> bool:
+    """按 manual > jellyfin > tmdb > llm 规则对齐单集中文名与简介。返回是否有字段变化。"""
+    if ep.zh_origin == "manual":
+        return False
+    cjk_name = has_cjk(name)
+    cjk_ov = has_cjk(overview)
+    if not cjk_name and not cjk_ov:
+        return False
+    changed = False
+    if cjk_name and name and ep.name_zh != name:
+        ep.name_zh = name
+        changed = True
+    if cjk_ov and overview and ep.overview_zh != overview:
+        ep.overview_zh = overview
+        changed = True
+    if ep.zh_origin != JELLYFIN_ACTOR:
+        ep.zh_origin = JELLYFIN_ACTOR
+        changed = True
+    return changed
+
+
+def sync_jellyfin(
+    engine: Engine,
+    settings: Settings,
+    *,
+    dry_run: bool = False,
+    run_id: int | None = None,
+    save_snapshot_path: Path | None = None,
+    from_snapshot_path: Path | None = None,
+    progress: Callable[[str], None] = lambda _msg: None,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> JellyfinSyncResult:
+    """拉取（或从快照加载）Jellyfin 条目，执行精确对齐、状态同步、中文对齐与安全回退。"""
+    result = JellyfinSyncResult(dry_run=dry_run)
+
+    if from_snapshot_path is not None:
+        progress(f"从离线快照加载 Jellyfin 数据：{from_snapshot_path}")
+        server, items = load_snapshot(from_snapshot_path)
+    else:
+        progress("连接 Jellyfin（只读内网直连）…")
+        with (
+            RawStore(settings.raw_db_path) as raw,
+            Jellyfin(settings, raw, transport=transport, sleep=sleep) as jf,
+        ):
+            server, items, raw_items = jf.fetch_snapshot()
+            result.requests = jf.requests
+        if save_snapshot_path is not None:
+            saved = save_snapshot(save_snapshot_path, server, raw_items)
+            result.snapshot_saved = str(saved)
+            progress(f"已保存快照：{saved}")
+
+    result.server_name = server.get("ServerName")
+    result.server_version = server.get("Version")
+    result.fetched = len(items)
+    progress(
+        f"拉取完成：{result.server_name or 'Jellyfin'}"
+        f"{' v' + result.server_version if result.server_version else ''}，共 {len(items)} 条"
+    )
+
+    if not items:
+        result.empty_library = True
+        return result
+
+    with Session(engine) as s:
+        _reconcile(s, items, result, run_id=run_id)
+        if dry_run:
+            s.rollback()
+        else:
+            s.commit()
+
+    return result
+
+
+def _reconcile(
+    s: Session,
+    items: list[JellyfinMediaItem],
+    result: JellyfinSyncResult,
+    *,
+    run_id: int | None,
+) -> None:
+    now = utcnow()
+
+    # 1. 预加载编号索引、现有 Jellyfin 缓存、作品与季集结构
+    tmdb_refs: dict[str, tuple[str, int]] = {}
+    imdb_refs: dict[str, tuple[str, int]] = {}
+    jf_refs: dict[str, ExternalRef] = {}
+    for ref in s.scalars(select(ExternalRef)):
+        if ref.source == "tmdb":
+            tmdb_refs[ref.external_id] = (ref.entity_type, ref.entity_id)
+        elif ref.source == "imdb":
+            imdb_refs[ref.external_id.lower()] = (ref.entity_type, ref.entity_id)
+        elif ref.source == "jellyfin":
+            jf_refs[ref.external_id] = ref
+
+    titles_by_id: dict[int, Title] = {
+        t.id: t
+        for t in s.scalars(
+            select(Title).options(
+                selectinload(Title.series_watch),
+                selectinload(Title.seasons).selectinload(Season.episodes),
+            )
+        )
+    }
+    seasons_by_id: dict[int, Season] = {}
+    seasons_by_key: dict[tuple[int, int], Season] = {}
+    episodes_by_id: dict[int, Episode] = {}
+    episodes_by_key: dict[tuple[int, int, int], Episode] = {}
+    for t in titles_by_id.values():
+        for se in t.seasons:
+            seasons_by_id[se.id] = se
+            seasons_by_key[(t.id, se.season_number)] = se
+            for ep in se.episodes:
+                episodes_by_id[ep.id] = ep
+                episodes_by_key[(t.id, se.season_number, ep.episode_number)] = ep
+
+    existing_jf: dict[str, JellyfinItem] = {
+        row.jellyfin_id: row for row in s.scalars(select(JellyfinItem))
+    }
+
+    def _upsert_row(item: JellyfinMediaItem) -> JellyfinItem:
+        row = existing_jf.get(item.jellyfin_id)
+        if row is None:
+            row = JellyfinItem(
+                jellyfin_id=item.jellyfin_id, item_type=item.item_type, name=item.name
+            )
+            s.add(row)
+            existing_jf[item.jellyfin_id] = row
+        row.item_type = item.item_type
+        row.name = item.name
+        row.original_title = item.original_title
+        row.overview = item.overview
+        row.year = item.year
+        row.parent_jellyfin_id = item.parent_jellyfin_id
+        row.season_number = item.season_number
+        row.episode_number = item.episode_number
+        row.tmdb_id = item.tmdb_id
+        row.imdb_id = item.imdb_id
+        row.path = item.path
+        row.present = True
+        row.last_seen_at = now
+        row.synced_at = now
+        return row
+
+    def _valid_entity(etype: str | None, eid: int | None) -> bool:
+        if not etype or eid is None:
+            return False
+        if etype == "title":
+            return eid in titles_by_id
+        if etype == "season":
+            return eid in seasons_by_id
+        if etype == "episode":
+            return eid in episodes_by_id
+        return False
+
+    def _upsert_jf_ref(jf_id: str, etype: str, eid: int, method: str) -> None:
+        m = "manual" if method == "manual" else "id"
+        ref = jf_refs.get(jf_id)
+        if ref is None:
+            ref = ExternalRef(
+                entity_type=etype,
+                entity_id=eid,
+                source="jellyfin",
+                external_id=jf_id,
+                match_method=m,
+            )
+            s.add(ref)
+            jf_refs[jf_id] = ref
+        else:
+            ref.entity_type = etype
+            ref.entity_id = eid
+            ref.match_method = m
+
+    # 2. 按层级分组：Series/Movie/Video → Season → Episode
+    top_items = [x for x in items if x.item_type not in ("Season", "Episode")]
+    season_items = [x for x in items if x.item_type == "Season"]
+    episode_items = [x for x in items if x.item_type == "Episode"]
+
+    seen_ids: set[str] = {x.jellyfin_id for x in items}
+    series_jf_to_title: dict[str, int] = {}
+    outside_series_jf: set[str] = set()
+    ignored_series_jf: set[str] = set()
+
+    # 记录本轮精确命中的目标集合
+    hit_title_ids: set[int] = set()
+    have_title_ids: set[int] = set()
+    have_season_ids: set[int] = set()
+    have_episode_ids: set[int] = set()
+    title_zh_sources: dict[int, JellyfinMediaItem] = {}
+    episode_zh_sources: dict[int, JellyfinMediaItem] = {}
+    preview_map: dict[tuple[str, int], MatchPreview] = {}
+
+    # Pass A: Movie / Series / Video
+    for item in top_items:
+        row = _upsert_row(item)
+        if row.match_method == "manual" and _valid_entity(row.entity_type, row.entity_id):
+            result.manual_reused += 1
+            if row.entity_type == "title" and row.entity_id is not None:
+                hit_title_ids.add(row.entity_id)
+                t = titles_by_id[row.entity_id]
+                if item.item_type == "Series":
+                    series_jf_to_title[item.jellyfin_id] = t.id
+                elif t.kind != "series":
+                    have_title_ids.add(t.id)
+                title_zh_sources[t.id] = item
+                _upsert_jf_ref(item.jellyfin_id, "title", t.id, "manual")
+                result.matched_titles += 1
+                preview_map[("title", t.id)] = MatchPreview(
+                    jf_name=item.name,
+                    jf_type=item.item_type,
+                    target_label=t.display_title,
+                    method="manual",
+                )
+            continue
+
+        if row.ignored:
+            if item.item_type == "Series":
+                ignored_series_jf.add(item.jellyfin_id)
+            result.ignored_items += 1
+            continue
+
+        matched_tid: int | None = None
+        method: str | None = None
+        if item.tmdb_id:
+            prefix = "tv" if item.item_type == "Series" else "movie"
+            hit = tmdb_refs.get(f"{prefix}/{item.tmdb_id}")
+            if hit and hit[0] == "title" and hit[1] in titles_by_id:
+                matched_tid, method = hit[1], "tmdb"
+        if matched_tid is None and item.imdb_id:
+            hit = imdb_refs.get(item.imdb_id.lower())
+            if hit and hit[0] == "title" and hit[1] in titles_by_id:
+                matched_tid, method = hit[1], "imdb"
+
+        if matched_tid is not None and method is not None:
+            row.entity_type = "title"
+            row.entity_id = matched_tid
+            row.match_method = method
+            _upsert_jf_ref(item.jellyfin_id, "title", matched_tid, method)
+            t = titles_by_id[matched_tid]
+            hit_title_ids.add(t.id)
+            if item.item_type == "Series":
+                series_jf_to_title[item.jellyfin_id] = t.id
+            elif t.kind != "series":
+                have_title_ids.add(t.id)
+            title_zh_sources[t.id] = item
+            result.matched_titles += 1
+            preview_map[("title", t.id)] = MatchPreview(
+                jf_name=item.name,
+                jf_type=item.item_type,
+                target_label=t.display_title,
+                method=method,
+            )
+        else:
+            row.entity_type = None
+            row.entity_id = None
+            row.match_method = None
+            if item.has_external_id:
+                if item.item_type == "Series":
+                    outside_series_jf.add(item.jellyfin_id)
+                result.skipped_outside += 1
+            else:
+                result.unmatched_items += 1
+                result.unmatched_names.append(f"[{item.item_type}] {item.name}")
+
+    # Pass B: Season
+    for item in season_items:
+        row = _upsert_row(item)
+        if row.match_method == "manual" and _valid_entity(row.entity_type, row.entity_id):
+            result.manual_reused += 1
+            if row.entity_type == "season" and row.entity_id is not None:
+                se = seasons_by_id[row.entity_id]
+                t = titles_by_id[se.title_id]
+                hit_title_ids.add(t.id)
+                if not t.per_episode:
+                    have_season_ids.add(se.id)
+                _upsert_jf_ref(item.jellyfin_id, "season", se.id, "manual")
+                result.matched_seasons += 1
+            continue
+
+        if row.ignored or (
+            item.parent_jellyfin_id and item.parent_jellyfin_id in ignored_series_jf
+        ):
+            result.ignored_items += 1
+            continue
+
+        matched_se: Season | None = None
+        method = None
+        if item.tmdb_id:
+            hit = tmdb_refs.get(f"season/{item.tmdb_id}")
+            if hit and hit[0] == "season" and hit[1] in seasons_by_id:
+                matched_se, method = seasons_by_id[hit[1]], "tmdb"
+        if matched_se is None and item.parent_jellyfin_id in series_jf_to_title:
+            parent_tid = series_jf_to_title[item.parent_jellyfin_id]
+            if item.season_number is not None:
+                matched_se = seasons_by_key.get((parent_tid, item.season_number))
+                if matched_se is not None:
+                    method = "parent"
+
+        if matched_se is not None and method is not None:
+            row.entity_type = "season"
+            row.entity_id = matched_se.id
+            row.match_method = method
+            _upsert_jf_ref(item.jellyfin_id, "season", matched_se.id, method)
+            t = titles_by_id[matched_se.title_id]
+            hit_title_ids.add(t.id)
+            if not t.per_episode:
+                have_season_ids.add(matched_se.id)
+            result.matched_seasons += 1
+            preview_map[("season", matched_se.id)] = MatchPreview(
+                jf_name=item.name,
+                jf_type="Season",
+                target_label=f"{t.display_title} S{matched_se.season_number:02d}",
+                method=method,
+            )
+        else:
+            row.entity_type = None
+            row.entity_id = None
+            row.match_method = None
+            parent_known = bool(
+                item.parent_jellyfin_id
+                and (
+                    item.parent_jellyfin_id in outside_series_jf
+                    or item.parent_jellyfin_id in series_jf_to_title
+                )
+            )
+            if item.has_external_id or parent_known:
+                result.skipped_outside += 1
+            else:
+                result.unmatched_items += 1
+
+    # Pass C: Episode
+    for item in episode_items:
+        row = _upsert_row(item)
+        if row.match_method == "manual" and _valid_entity(row.entity_type, row.entity_id):
+            result.manual_reused += 1
+            if row.entity_type == "episode" and row.entity_id is not None:
+                ep = episodes_by_id[row.entity_id]
+                se = seasons_by_id[ep.season_id]
+                t = titles_by_id[se.title_id]
+                hit_title_ids.add(t.id)
+                if t.per_episode:
+                    have_episode_ids.add(ep.id)
+                else:
+                    have_season_ids.add(se.id)
+                episode_zh_sources[ep.id] = item
+                _upsert_jf_ref(item.jellyfin_id, "episode", ep.id, "manual")
+                result.matched_episodes += 1
+            elif row.entity_type == "season" and row.entity_id is not None:
+                se = seasons_by_id[row.entity_id]
+                t = titles_by_id[se.title_id]
+                hit_title_ids.add(t.id)
+                if not t.per_episode:
+                    have_season_ids.add(se.id)
+                _upsert_jf_ref(item.jellyfin_id, "season", se.id, "manual")
+                result.matched_seasons += 1
+            continue
+
+        if row.ignored or (
+            item.parent_jellyfin_id and item.parent_jellyfin_id in ignored_series_jf
+        ):
+            result.ignored_items += 1
+            continue
+
+        matched_ep: Episode | None = None
+        matched_se_fallback: Season | None = None
+        method = None
+        if item.tmdb_id:
+            hit = tmdb_refs.get(f"episode/{item.tmdb_id}")
+            if hit and hit[0] == "episode" and hit[1] in episodes_by_id:
+                matched_ep, method = episodes_by_id[hit[1]], "tmdb"
+        if matched_ep is None and item.imdb_id:
+            hit = imdb_refs.get(item.imdb_id.lower())
+            if hit and hit[0] == "episode" and hit[1] in episodes_by_id:
+                matched_ep, method = episodes_by_id[hit[1]], "imdb"
+        if matched_ep is None and item.parent_jellyfin_id in series_jf_to_title:
+            parent_tid = series_jf_to_title[item.parent_jellyfin_id]
+            parent_title = titles_by_id[parent_tid]
+            eff_season_num = item.season_number
+            if eff_season_num is None and len(parent_title.seasons) == 1:
+                eff_season_num = parent_title.seasons[0].season_number
+            if eff_season_num is not None and item.episode_number is not None:
+                matched_ep = episodes_by_key.get((parent_tid, eff_season_num, item.episode_number))
+                if matched_ep is not None:
+                    method = "parent"
+            if matched_ep is None and eff_season_num is not None:
+                # 普通系列尚未按需加载单集行时，按父剧 + 季号落到 Season，确保该季标为已入库
+                se = seasons_by_key.get((parent_tid, eff_season_num))
+                if se is not None:
+                    matched_se_fallback = se
+                    method = "parent"
+
+        if matched_ep is not None and method is not None:
+            row.entity_type = "episode"
+            row.entity_id = matched_ep.id
+            row.match_method = method
+            _upsert_jf_ref(item.jellyfin_id, "episode", matched_ep.id, method)
+            se = seasons_by_id[matched_ep.season_id]
+            t = titles_by_id[se.title_id]
+            hit_title_ids.add(t.id)
+            if t.per_episode:
+                have_episode_ids.add(matched_ep.id)
+            else:
+                have_season_ids.add(se.id)
+            episode_zh_sources[matched_ep.id] = item
+            result.matched_episodes += 1
+            preview_map[("episode", matched_ep.id)] = MatchPreview(
+                jf_name=item.name,
+                jf_type="Episode",
+                target_label=(
+                    f"{t.display_title} S{se.season_number:02d}E{matched_ep.episode_number:02d}"
+                ),
+                method=method,
+            )
+        elif matched_se_fallback is not None and method is not None:
+            row.entity_type = "season"
+            row.entity_id = matched_se_fallback.id
+            row.match_method = method
+            _upsert_jf_ref(item.jellyfin_id, "season", matched_se_fallback.id, method)
+            t = titles_by_id[matched_se_fallback.title_id]
+            hit_title_ids.add(t.id)
+            if not t.per_episode:
+                have_season_ids.add(matched_se_fallback.id)
+                if ("season", matched_se_fallback.id) not in preview_map:
+                    preview_map[("season", matched_se_fallback.id)] = MatchPreview(
+                        jf_name=item.name,
+                        jf_type="Episode→Season",
+                        target_label=f"{t.display_title} S{matched_se_fallback.season_number:02d}",
+                        method=method,
+                    )
+            result.matched_episodes += 1
+        else:
+            row.entity_type = None
+            row.entity_id = None
+            row.match_method = None
+            parent_known = bool(
+                item.parent_jellyfin_id
+                and (
+                    item.parent_jellyfin_id in outside_series_jf
+                    or item.parent_jellyfin_id in series_jf_to_title
+                )
+            )
+            if item.has_external_id or parent_known:
+                result.skipped_outside += 1
+            else:
+                result.unmatched_items += 1
+
+    # 3. 标记本轮未再出现的旧缓存项
+    for jf_id, row in existing_jf.items():
+        if jf_id not in seen_ids and row.present:
+            row.present = False
+
+    # 4. 自动收录（一切以 Jellyfin 有的为最优先）
+    for tid in sorted(hit_title_ids):
+        t = titles_by_id[tid]
+        if t.tracking_status != INCLUDED:
+            old_st = t.tracking_status
+            if set_tracking(
+                s,
+                t,
+                INCLUDED,
+                reason="Jellyfin 已入库自动收录",
+                actor=JELLYFIN_ACTOR,
+                run_id=run_id,
+            ):
+                result.promoted_included += 1
+                pv = preview_map.get(("title", tid))
+                if pv is not None:
+                    pv.promoted_from = old_st
+
+    # 5. 片源状态标为已入库（作品 / 季 / 集）
+    for tid in sorted(have_title_ids):
+        t = titles_by_id[tid]
+        if set_library(s, t, HAVE, actor=JELLYFIN_ACTOR, reason="Jellyfin 同步匹配", run_id=run_id):
+            result.library_marked_have += 1
+            if ("title", tid) in preview_map:
+                preview_map[("title", tid)].marked_have = True
+
+    for sid in sorted(have_season_ids):
+        se = seasons_by_id[sid]
+        if set_library(
+            s, se, HAVE, actor=JELLYFIN_ACTOR, reason="Jellyfin 同步匹配", run_id=run_id
+        ):
+            result.library_marked_have += 1
+            if ("season", sid) in preview_map:
+                preview_map[("season", sid)].marked_have = True
+
+    for eid in sorted(have_episode_ids):
+        ep = episodes_by_id[eid]
+        if set_library(
+            s, ep, HAVE, actor=JELLYFIN_ACTOR, reason="Jellyfin 同步匹配", run_id=run_id
+        ):
+            result.library_marked_have += 1
+            if ("episode", eid) in preview_map:
+                preview_map[("episode", eid)].marked_have = True
+
+    # 6. 中文译名与简介对齐（manual > jellyfin > tmdb > llm）
+    for tid, jf_item in title_zh_sources.items():
+        t = titles_by_id[tid]
+        if apply_zh_from_jellyfin_title(t, jf_item.name, jf_item.overview):
+            result.zh_titles_updated += 1
+            if ("title", tid) in preview_map:
+                preview_map[("title", tid)].zh_updated = True
+
+    for eid, jf_item in episode_zh_sources.items():
+        ep = episodes_by_id[eid]
+        if apply_zh_from_jellyfin_episode(ep, jf_item.name, jf_item.overview):
+            result.zh_episodes_updated += 1
+            if ("episode", eid) in preview_map:
+                preview_map[("episode", eid)].zh_updated = True
+
+    # 7. 安全回退：仅回退“上一条片源事件为 jellyfin 且本轮不再存在”的条目（永不覆盖人工）
+    latest_lib_actor = _latest_library_actors(s)
+
+    for tid, t in titles_by_id.items():
+        if t.kind == "series":
+            continue
+        if (
+            t.library_status == HAVE
+            and tid not in have_title_ids
+            and latest_lib_actor.get(("title", tid)) == JELLYFIN_ACTOR
+            and set_library(
+                s, t, MISSING, actor=JELLYFIN_ACTOR, reason="Jellyfin 库中已移除", run_id=run_id
+            )
+        ):
+            result.library_reverted_missing += 1
+            result.reverted_labels.append(t.display_title)
+
+    for sid, se in seasons_by_id.items():
+        t = titles_by_id[se.title_id]
+        if t.per_episode:
+            continue
+        if (
+            se.library_status == HAVE
+            and sid not in have_season_ids
+            and latest_lib_actor.get(("season", sid)) == JELLYFIN_ACTOR
+            and set_library(
+                s, se, MISSING, actor=JELLYFIN_ACTOR, reason="Jellyfin 库中已移除", run_id=run_id
+            )
+        ):
+            result.library_reverted_missing += 1
+            result.reverted_labels.append(f"{t.display_title} S{se.season_number:02d}")
+
+    for eid, ep in episodes_by_id.items():
+        se = seasons_by_id[ep.season_id]
+        t = titles_by_id[se.title_id]
+        if not t.per_episode:
+            continue
+        if (
+            ep.library_status == HAVE
+            and eid not in have_episode_ids
+            and latest_lib_actor.get(("episode", eid)) == JELLYFIN_ACTOR
+            and set_library(
+                s, ep, MISSING, actor=JELLYFIN_ACTOR, reason="Jellyfin 库中已移除", run_id=run_id
+            )
+        ):
+            result.library_reverted_missing += 1
+            result.reverted_labels.append(
+                f"{t.display_title} S{se.season_number:02d}E{ep.episode_number:02d}"
+            )
+
+    result.previews = list(preview_map.values())
+    s.flush()
+
+
+def _latest_library_actors(s: Session) -> dict[tuple[str, int], str]:
+    """查出每个实体最近一次 library 状态事件的 actor（用于回退保护）。"""
+    last_ids = (
+        select(func.max(StatusEvent.id))
+        .where(StatusEvent.field == "library")
+        .group_by(StatusEvent.entity_type, StatusEvent.entity_id)
+    )
+    rows = s.execute(
+        select(StatusEvent.entity_type, StatusEvent.entity_id, StatusEvent.actor).where(
+            StatusEvent.id.in_(last_ids)
+        )
+    ).all()
+    return {(etype, int(eid)): actor for etype, eid, actor in rows}

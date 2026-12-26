@@ -10,6 +10,7 @@
     <a href="/to-download?library=planned"><b>{{ counts.get("planned_titles", 0) }}</b>有计划中</a>
     <a href="/titles?tab=all&library=have"><b>{{ counts.get("have_titles", 0) }}</b>全部已入库</a>
     <a href="/review" class="{% if counts.get('pending', 0) %}stat-warn{% endif %}"><b>{{ counts.get("pending", 0) }}</b>待审核</a>
+    <a href="/jellyfin/unmatched" class="{% if jf_unmatched %}stat-warn{% endif %}"><b>{{ jf_unmatched }}</b>Jellyfin 未匹配</a>
     <a href="/titles?tab=tv&status=upcoming"><b>{{ counts.get("upcoming", 0) }}</b>待播</a>
     <a href="/titles?status=all"><b>{{ counts.get("total_titles", 0) }}</b>全部状态</a>
   </div>
@@ -98,6 +99,9 @@
       {% if last_discover %}
         <span class="muted">最近发现：{{ last_discover.finished_at|localtime("%Y-%m-%d %H:%M") }}（新增 {{ last_discover.stats.get("new", 0) }} 条）</span>
       {% endif %}
+      {% if last_jellyfin %}
+        <span class="muted">· Jellyfin：{{ last_jellyfin.finished_at|localtime("%Y-%m-%d %H:%M") }}（命中 {{ last_jellyfin.stats.get("matched_titles", 0) }} 部）</span>
+      {% endif %}
     </span>
   </summary>
 
@@ -114,6 +118,15 @@
       {% endfor %}
       {% else %}
       <p class="muted">还没有采集过数据。运行 <code>uv run doc discover</code>。</p>
+      {% endif %}
+      {% if last_jellyfin %}
+      {% set jst = last_jellyfin.stats or {} %}
+      <p>最近一次 Jellyfin 只读对齐：{{ last_jellyfin.finished_at|localtime }}，
+        <span class="status {{ last_jellyfin.status }}">{{ STATUS_ZH.get(last_jellyfin.status, last_jellyfin.status) }}</span>，
+        命中作品 {{ jst.get("matched_titles", 0) }} / 季 {{ jst.get("matched_seasons", 0) }} / 集 {{ jst.get("matched_episodes", 0) }}，
+        待处理未匹配 <a href="/jellyfin/unmatched">{{ jf_unmatched }} 条</a>。</p>
+      {% else %}
+      <p class="muted">尚未执行 Jellyfin 对齐。配置好 <code>.env</code> 后运行 <code>uv run doc sync-jellyfin --dry-run</code>，也可查看 <a href="/jellyfin/unmatched">Jellyfin 对齐管理</a>。</p>
       {% endif %}
     {% endif %}
 

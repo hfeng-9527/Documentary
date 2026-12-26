@@ -11,6 +11,9 @@
         <a class="chip {% if eff_tab == 'all' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='all', brand='', channel='', kind='', series_only=False, page=1) }}">全部待下载</a>
         <a class="chip {% if eff_tab == 'tv' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='tv', channel='', kind='', page=1) }}">电视纪录片</a>
         <a class="chip {% if eff_tab == 'youtube' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='youtube', brand='', series_only=False, kind='', page=1) }}"><span class="dot dot-yt"></span>YouTube 科普</a>
+        {% if jf_unmatched_badge %}
+        <a class="chip chip-warn" href="/jellyfin/unmatched">Jellyfin 未匹配 {{ jf_unmatched_badge }} 条 →</a>
+        {% endif %}
       {% else %}
         <a class="chip {% if eff_tab == 'tv' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='tv', channel='', kind='', page=1) }}">电视纪录片</a>
         <a class="chip {% if eff_tab == 'youtube' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='youtube', brand='', series_only=False, kind='', page=1) }}"><span class="dot dot-yt"></span>YouTube 科普</a>

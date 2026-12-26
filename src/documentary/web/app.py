@@ -27,6 +27,7 @@ from documentary.core.models import (
     Episode,
     EpisodeTheme,
     ExternalRef,
+    JellyfinItem,
     Run,
     Season,
     Title,
@@ -54,10 +55,17 @@ SUGGESTION_ZH = {INCLUDE: "建议收录", EXCLUDE: "建议排除", None: "需人
 POSTER_BASE = "https://image.tmdb.org/t/p/w185"
 POSTER_LARGE_BASE = "https://image.tmdb.org/t/p/w342"
 STILL_BASE = "https://image.tmdb.org/t/p/w300"
+STILL_LARGE_BASE = "https://image.tmdb.org/t/p/w780"
 BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
 TRACKING_FILTER_ZH = {ALL_STATUS: "全部", **TRACKING_ZH}
 QUICK_EXCLUDE_REASONS = ["真人秀/杂片", "题材不感兴趣", "非英语/暂不看"]
 ZH_ORIGIN_ZH = {"tmdb": "TMDB", "jellyfin": "Jellyfin", "llm": "AI 翻译", "manual": "人工编辑"}
+MATCH_METHOD_ZH = {
+    "tmdb": "TMDB 编号",
+    "imdb": "IMDb 编号",
+    "parent": "父剧季/集号",
+    "manual": "人工绑定",
+}
 
 
 def _localtime(dt: datetime | None, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
@@ -113,6 +121,7 @@ def create_app(
         ORIGIN_ZH=ORIGIN_ZH,
         ACTOR_ZH=ACTOR_ZH,
         ZH_ORIGIN_ZH=ZH_ORIGIN_ZH,
+        MATCH_METHOD_ZH=MATCH_METHOD_ZH,
         KINDS=queries.KINDS,
         TABS=queries.TABS,
         YEAR_PRESETS=queries.YEAR_PRESETS,
@@ -120,6 +129,7 @@ def create_app(
         POSTER_BASE=POSTER_BASE,
         POSTER_LARGE_BASE=POSTER_LARGE_BASE,
         STILL_BASE=STILL_BASE,
+        STILL_LARGE_BASE=STILL_LARGE_BASE,
         BACKDROP_BASE=BACKDROP_BASE,
     )
     engine = make_engine(settings)
@@ -139,11 +149,17 @@ def create_app(
 
     def render(request: Request, name: str, *, s: Session | None = None, **ctx) -> HTMLResponse:
         pending_badge = ctx.pop("pending_badge", None)
-        if pending_badge is None and s is not None:
-            pending_badge = int(
-                s.scalar(select(func.count(Title.id)).where(Title.tracking_status == PENDING)) or 0
-            )
+        jf_unmatched_badge = ctx.pop("jf_unmatched_badge", None)
+        if s is not None:
+            if pending_badge is None:
+                pending_badge = int(
+                    s.scalar(select(func.count(Title.id)).where(Title.tracking_status == PENDING))
+                    or 0
+                )
+            if jf_unmatched_badge is None:
+                jf_unmatched_badge = queries.unmatched_jellyfin_count(s)
         ctx["pending_badge"] = pending_badge or 0
+        ctx["jf_unmatched_badge"] = jf_unmatched_badge or 0
         ctx["nav_path"] = request.url.path
         ctx.setdefault("nav_tab", "")
         return templates.TemplateResponse(request, name, ctx)
@@ -160,10 +176,12 @@ def create_app(
     def index(request: Request):
         check = check_config(settings.config_dir)
         dbs = db_status(settings)
-        runs, counts, last_discover, sources = (
+        runs, counts, last_discover, last_jellyfin, jf_unmatched, sources = (
             [],
             {},
             None,
+            None,
+            0,
             {"brands": [], "series": [], "channels": []},
         )
         if dbs.up_to_date:
@@ -171,13 +189,18 @@ def create_app(
             with Session(engine) as s:
                 counts = queries.counts(s)
                 sources = queries.source_overview(s)
+                jf_unmatched = queries.unmatched_jellyfin_count(s)
                 last_discover = s.scalar(
                     select(Run).where(Run.task == "discover").order_by(Run.id.desc()).limit(1)
+                )
+                last_jellyfin = s.scalar(
+                    select(Run).where(Run.task == "sync-jellyfin").order_by(Run.id.desc()).limit(1)
                 )
         return render(
             request,
             "index.html",
             pending_badge=counts.get("pending", 0),
+            jf_unmatched_badge=jf_unmatched,
             check=check,
             db=dbs,
             runs=runs,
@@ -185,6 +208,8 @@ def create_app(
             counts=counts,
             sources=sources,
             last_discover=last_discover,
+            last_jellyfin=last_jellyfin,
+            jf_unmatched=jf_unmatched,
         )
 
     @app.get("/health", response_class=PlainTextResponse)
@@ -403,6 +428,139 @@ def create_app(
     @app.get("/search", response_class=HTMLResponse)
     def search(request: Request, s: DB, q: str = ""):
         return render(request, "search.html", s=s, q=q, results=queries.search(s, q))
+
+    # ---------- Jellyfin 未匹配与绑定管理 ----------
+
+    @app.get("/jellyfin/unmatched", response_class=HTMLResponse)
+    def jellyfin_unmatched(request: Request, s: DB, show: str = "unmatched"):
+        data = queries.jellyfin_unmatched_page(s, show=show)
+        return render(
+            request,
+            "jellyfin_unmatched.html",
+            s=s,
+            jf_unmatched_badge=data["counts"]["unmatched"],
+            show=data["show"],
+            entries=data["entries"],
+            last_sync=data["last_sync"],
+            jf_counts=data["counts"],
+        )
+
+    @app.get("/jellyfin/search-targets", response_class=HTMLResponse)
+    def jellyfin_search_targets(request: Request, s: DB, item_id: int, q: str = ""):
+        item = s.get(JellyfinItem, item_id) or _404()
+        results = queries.search(s, q, limit=15) if q.strip() else []
+        return render(
+            request,
+            "_jellyfin_targets.html",
+            s=s,
+            item=item,
+            q=q,
+            results=results,
+        )
+
+    @app.post("/jellyfin/item/{item_id}/bind")
+    def jellyfin_bind(
+        request: Request,
+        s: DB,
+        item_id: int,
+        title_id: Annotated[int, Form()],
+        season_number: Annotated[str, Form()] = "",
+        episode_number: Annotated[str, Form()] = "",
+    ):
+        item = s.get(JellyfinItem, item_id) or _404()
+        title = _get_title(s, title_id)
+        se_num = int(season_number) if season_number.strip().isdigit() else None
+        ep_num = int(episode_number) if episode_number.strip().isdigit() else None
+        actions.bind_jellyfin_item(s, item, title, season_number=se_num, episode_number=ep_num)
+        s.commit()
+        if is_htmx(request):
+            return HTMLResponse(
+                f'<p class="done muted">✓ 已将「{html.escape(item.name)}」绑定到 '
+                f'<a href="/title/{title.id}">{html.escape(title.display_title)}</a>'
+                f"（已收录并标为已入库）</p>"
+            )
+        return RedirectResponse("/jellyfin/unmatched", status_code=303)
+
+    @app.post("/jellyfin/item/{item_id}/ignore")
+    def jellyfin_ignore(request: Request, s: DB, item_id: int):
+        item = s.get(JellyfinItem, item_id) or _404()
+        actions.ignore_jellyfin_item(s, item, ignored=True)
+        s.commit()
+        if is_htmx(request):
+            return HTMLResponse(
+                f'<p class="done muted">已忽略「{html.escape(item.name)}」（后续同步不再提示）</p>'
+            )
+        return RedirectResponse("/jellyfin/unmatched", status_code=303)
+
+    @app.post("/jellyfin/item/{item_id}/unignore")
+    def jellyfin_unignore(request: Request, s: DB, item_id: int):
+        item = s.get(JellyfinItem, item_id) or _404()
+        actions.ignore_jellyfin_item(s, item, ignored=False)
+        s.commit()
+        if is_htmx(request):
+            return HTMLResponse(
+                f'<p class="done muted">已恢复「{html.escape(item.name)}」至待处理列表</p>'
+            )
+        return RedirectResponse("/jellyfin/unmatched?show=ignored", status_code=303)
+
+    @app.post("/jellyfin/item/{item_id}/unbind")
+    def jellyfin_unbind(request: Request, s: DB, item_id: int):
+        item = s.get(JellyfinItem, item_id) or _404()
+        actions.unbind_jellyfin_item(s, item)
+        s.commit()
+        if is_htmx(request):
+            return HTMLResponse(
+                f'<p class="done muted">已解除「{html.escape(item.name)}」的手工绑定</p>'
+            )
+        return RedirectResponse("/jellyfin/unmatched?show=matched", status_code=303)
+
+    # ---------- 单集详情抽屉、独立详情页与单集中文编辑 ----------
+
+    def _render_episode_drawer(request: Request, s: Session, episode_id: int) -> HTMLResponse:
+        detail = queries.episode_detail(s, episode_id)
+        if detail is None:
+            _404()
+        return render(
+            request,
+            "_episode_drawer.html",
+            s=s,
+            themes=queries.all_themes(s),
+            **detail,
+        )
+
+    @app.get("/episode/{episode_id}/drawer", response_class=HTMLResponse)
+    def episode_drawer(request: Request, s: DB, episode_id: int):
+        return _render_episode_drawer(request, s, episode_id)
+
+    @app.get("/episode/{episode_id}", response_class=HTMLResponse)
+    def episode_page(request: Request, s: DB, episode_id: int):
+        detail = queries.episode_detail(s, episode_id)
+        if detail is None:
+            _404()
+        return render(
+            request,
+            "episode.html",
+            s=s,
+            themes=queries.all_themes(s),
+            **detail,
+        )
+
+    @app.post("/episode/{episode_id}/zh")
+    def update_episode_zh(
+        request: Request,
+        s: DB,
+        episode_id: int,
+        name_zh: Annotated[str, Form()] = "",
+        overview_zh: Annotated[str, Form()] = "",
+        scope: Annotated[str, Form()] = "episode_page",
+    ):
+        ep = s.get(Episode, episode_id) or _404()
+        actions.update_episode_zh(s, ep, name_zh=name_zh, overview_zh=overview_zh)
+        s.commit()
+        if is_htmx(request) and scope == "drawer":
+            s.expire_all()
+            return _render_episode_drawer(request, s, episode_id)
+        return RedirectResponse(f"/episode/{episode_id}", status_code=303)
 
     # ---------- 侧滑快速预览抽屉 ----------
 
@@ -721,6 +879,7 @@ def create_app(
         s: DB,
         episode_id: int,
         themes: Annotated[list[str] | None, Form()] = None,
+        scope: Annotated[str, Form()] = "library",
         view: Annotated[str, Form()] = "theme",
         ep_theme: Annotated[str, Form()] = "",
         ep_year: Annotated[str, Form()] = "",
@@ -739,6 +898,15 @@ def create_app(
         if ep is None:
             _404()
         actions.set_episode_themes(s, ep, themes or [])
+        if scope == "drawer":
+            s.commit()
+            if is_htmx(request):
+                s.expire_all()
+                return _render_episode_drawer(request, s, episode_id)
+            return RedirectResponse(f"/episode/{episode_id}", status_code=303)
+        if scope == "episode_page":
+            s.commit()
+            return RedirectResponse(f"/episode/{episode_id}", status_code=303)
         if is_htmx(request):
             return _library_fragment(
                 request,
@@ -803,9 +971,29 @@ def create_app(
         )
 
     @app.post("/library/season/{season_id}")
-    def library_season(request: Request, s: DB, season_id: int, status: Annotated[str, Form()]):
+    def library_season(
+        request: Request,
+        s: DB,
+        season_id: int,
+        status: Annotated[str, Form()],
+        scope: Annotated[str, Form()] = "library",
+        episode_id: Annotated[str, Form()] = "",
+    ):
         se = s.get(Season, season_id) or _404()
         actions.mark(s, se, _status(status))
+        if scope == "drawer" and episode_id.isdigit():
+            s.commit()
+            if is_htmx(request):
+                s.expire_all()
+                return _render_episode_drawer(request, s, int(episode_id))
+            return RedirectResponse(f"/episode/{int(episode_id)}", status_code=303)
+        if scope == "episode_page" and episode_id.isdigit():
+            s.commit()
+            if is_htmx(request):
+                return Response(
+                    status_code=200, headers={"HX-Redirect": f"/episode/{int(episode_id)}"}
+                )
+            return RedirectResponse(f"/episode/{int(episode_id)}", status_code=303)
         if is_htmx(request):
             return _library_fragment(
                 request,
@@ -879,6 +1067,7 @@ def create_app(
         s: DB,
         episode_id: int,
         status: Annotated[str, Form()],
+        scope: Annotated[str, Form()] = "library",
         view: Annotated[str, Form()] = "season",
         ep_theme: Annotated[str, Form()] = "",
         ep_year: Annotated[str, Form()] = "",
@@ -888,6 +1077,17 @@ def create_app(
     ):
         ep = s.get(Episode, episode_id) or _404()
         actions.mark(s, ep, _status(status))
+        if scope == "drawer":
+            s.commit()
+            if is_htmx(request):
+                s.expire_all()
+                return _render_episode_drawer(request, s, episode_id)
+            return RedirectResponse(f"/episode/{episode_id}", status_code=303)
+        if scope == "episode_page":
+            s.commit()
+            if is_htmx(request):
+                return Response(status_code=200, headers={"HX-Redirect": f"/episode/{episode_id}"})
+            return RedirectResponse(f"/episode/{episode_id}", status_code=303)
         if is_htmx(request):
             return _library_fragment(
                 request,
@@ -1024,8 +1224,10 @@ def _library_ctx(
                 seasons[-1] if (title.per_episode or len(seasons) > 5) else seasons[0]
             )
 
+    jf_info = queries.jellyfin_for_title(s, title)
     ctx: dict = {
         "lib": lib,
+        "jf_info": jf_info,
         "seasons": seasons,
         "seasons_ordered": list(reversed(seasons))
         if (title.per_episode or len(seasons) > 5)

@@ -367,3 +367,33 @@ class SourceCheckpoint(Base):
     backfill_cursor: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class JellyfinItem(Base):
+    """Jellyfin 媒体库条目缓存、匹配关系与未匹配人工绑定/忽略记忆（data-model.md 第 2.4 节）。"""
+
+    __tablename__ = "jellyfin_item"
+    __table_args__ = (Index("ix_jellyfin_item_entity", "entity_type", "entity_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    jellyfin_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    item_type: Mapped[str] = mapped_column(String(16))  # Movie / Series / Season / Episode / Video
+    name: Mapped[str] = mapped_column(String(500))
+    original_title: Mapped[str | None] = mapped_column(String(500))
+    overview: Mapped[str | None] = mapped_column(Text)
+    year: Mapped[int | None] = mapped_column(Integer)
+    parent_jellyfin_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    season_number: Mapped[int | None] = mapped_column(Integer)
+    episode_number: Mapped[int | None] = mapped_column(Integer)
+    tmdb_id: Mapped[str | None] = mapped_column(String(32))
+    imdb_id: Mapped[str | None] = mapped_column(String(32))
+    path: Mapped[str | None] = mapped_column(String(1000))
+    entity_type: Mapped[str | None] = mapped_column(String(10))  # title / season / episode
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    match_method: Mapped[str | None] = mapped_column(String(12), index=True)
+    ignored: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    present: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
