@@ -42,7 +42,7 @@ def test_index_shows_config_and_runs(settings):
     engine.dispose()
     r = TestClient(create_app(settings)).get("/")
     assert r.status_code == 200
-    assert "v0.2.0" in r.text
+    assert "v0.2.5" in r.text
     assert "通过" in r.text and "brands.yaml" in r.text
     assert "check-config" in r.text and "成功" in r.text
     assert "还没有采集过数据" in r.text

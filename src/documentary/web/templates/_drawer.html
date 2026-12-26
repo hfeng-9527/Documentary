@@ -1,0 +1,121 @@
+{% from "_macros.html" import lib_buttons, poster, season_poster, source_badge, theme_tags, tracking_badge %}
+<div class="drawer-content" id="drawer-inner">
+  <div class="drawer-hero">
+    {{ poster(t, "poster", large=False) }}
+    <div class="body">
+      <h2><a href="/title/{{ t.id }}">{{ t.display_title }}</a></h2>
+      {% if t.title_zh and t.title_en and t.title_zh != t.title_en %}<p class="en-sub-block">{{ t.title_en }}</p>{% endif %}
+      <div class="meta">
+        {{ tracking_badge(t.tracking_status) }}
+        <span class="yr">{{ t.year or "—" }}</span>
+        {{ source_badge(t) }}
+        {% if t.seasons %}· {{ t.seasons|length }} 季{% endif %}
+      </div>
+      <div class="detail-tags">{{ theme_tags(t) }}</div>
+      <div class="meta">
+        {% for r in ratings %}
+          <span class="rating">{{ r.source|upper }} {{ "%.1f"|format(r.score or 0) }}<small>（{{ r.votes }} 人）</small></span>
+        {% endfor %}
+        {% if t.kind == "video" and t.youtube_video and t.youtube_video.view_count is not none %}
+          <span class="rating">{{ t.youtube_video.view_count|views_zh }}</span>
+        {% endif %}
+        {% for name, url in refs.items() %}
+          <a class="ext-pill" href="{{ url }}" target="_blank" rel="noopener">{{ name }} ↗</a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  {% if t.tracking_status == "pending" %}
+  <div class="decision-bar compact">
+    <div class="decision-head">
+      <strong>顺手审核</strong>
+      {% if t.screen_reasons %}
+        <span class="sugg-mini s-{{ t.screen_suggestion or 'none' }}">{{ SUGGESTION_ZH[t.screen_suggestion] }}</span>
+      {% endif %}
+    </div>
+    {% if t.screen_reasons %}
+      <p class="muted decision-reasons">{{ t.screen_reasons|join(" · ") }}</p>
+    {% endif %}
+    <div class="decision-btns">
+      <form class="inline-form" method="post" action="/title/{{ t.id }}/quick-review"
+            hx-post="/title/{{ t.id }}/quick-review" hx-target="#drawer-inner" hx-swap="outerHTML">
+        <input type="hidden" name="scope" value="drawer">
+        <button type="submit" name="action" value="include" class="ok btn-primary-ok">✓ 收录</button>
+        <button type="submit" name="action" value="exclude" class="bad">✗ 排除</button>
+      </form>
+      {% for rsn in QUICK_EXCLUDE_REASONS %}
+      <form class="inline-form" method="post" action="/title/{{ t.id }}/quick-review"
+            hx-post="/title/{{ t.id }}/quick-review" hx-target="#drawer-inner" hx-swap="outerHTML">
+        <input type="hidden" name="scope" value="drawer">
+        <input type="hidden" name="action" value="exclude">
+        <input type="hidden" name="reason" value="{{ rsn }}">
+        <button type="submit" class="chip chip-bad">✗ {{ rsn }}</button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  {% elif t.tracking_status == "included" %}
+  <div class="decision-bar compact">
+    <div class="decision-head">
+      <strong>片源状态</strong>
+      <span class="libsum l-{{ lib.status }}">{{ lib.text }}</span>
+    </div>
+    <div class="decision-btns">
+      {% if t.kind == "series" %}
+        {{ lib_buttons("/library/title/" ~ t.id, None, "#drawer-inner", "整部标记",
+                       "把这部作品的全部" ~ ("集（共 " ~ lib.total ~ " 集）" if t.per_episode else "季") ~ "都改成这个状态？",
+                       extra={"scope": "drawer"}) }}
+      {% else %}
+        {{ lib_buttons("/library/title/" ~ t.id, t.library_status, "#drawer-inner", extra={"scope": "drawer"}) }}
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="decision-bar compact">
+    <div class="decision-btns">
+      <form class="inline-form" method="post" action="/title/{{ t.id }}/quick-review"
+            hx-post="/title/{{ t.id }}/quick-review" hx-target="#drawer-inner" hx-swap="outerHTML">
+        <input type="hidden" name="scope" value="drawer">
+        <button type="submit" name="action" value="include" class="ok">改为收录</button>
+        <button type="submit" name="action" value="pending">退回待审核</button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="drawer-section">
+    <h3>作品简介</h3>
+    {% if t.overview_zh %}
+      <p class="overview-text">{{ t.overview_zh }}</p>
+      {% if t.overview_en %}
+        <details class="overview-en-fold"><summary>查看英文原文</summary><p class="overview-text muted">{{ t.overview_en }}</p></details>
+      {% endif %}
+    {% elif t.overview_en %}
+      <p class="overview-text">{{ t.overview_en }}</p>
+    {% else %}
+      <p class="muted">（暂无简介）</p>
+    {% endif %}
+  </div>
+
+  {% if t.seasons %}
+  <div class="drawer-section">
+    <h3>分季概览（共 {{ t.seasons|length }} 季）</h3>
+    <div class="season-strip mini">
+      {% for se in seasons_desc[:8] %}
+      <a class="season-card mini" href="/title/{{ t.id }}?{% if t.per_episode %}view=season&{% endif %}season={{ se.season_number }}#library">
+        {{ season_poster(se, t) }}
+        <div class="season-meta">
+          <div class="season-title">第 {{ se.season_number }} 季</div>
+          <div class="muted">{{ se.air_date.year if se.air_date else "—" }} · {{ se.episode_count or (se.episodes|length) or "—" }} 集</div>
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="drawer-foot">
+    <a class="btn-pill primary" href="/title/{{ t.id }}">打开完整详情页（看分集剧照与编辑）→</a>
+  </div>
+</div>

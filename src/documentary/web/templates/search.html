@@ -21,10 +21,15 @@
       <div class="meta">
         <span class="yr">{{ t.year or "—" }}</span>
         {{ source_badge(t) }}
+        {% if t.seasons %}· {{ t.seasons|length }} 季{% endif %}
         {{ theme_tags(t) }}
       </div>
-      {% set ov = t.overview_zh or t.overview_en %}
-      {% if ov %}<p class="excerpt">{{ ov }}</p>{% endif %}
+      {% if t.display_overview %}<p class="excerpt">{{ t.display_overview }}</p>{% endif %}
+      <div class="card-actions-right" style="margin-top:.35rem">
+        <button type="button" class="btn-sm btn-ghost"
+                hx-get="/title/{{ t.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML">快速预览</button>
+        <a class="btn-sm btn-ghost" href="/title/{{ t.id }}">详情 →</a>
+      </div>
     </div>
   </article>
 {% endfor %}

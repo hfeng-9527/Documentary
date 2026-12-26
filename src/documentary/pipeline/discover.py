@@ -539,14 +539,20 @@ class _TmdbJob(_BaseJob):
 
     def _fill(self, title: Title, tv: TmdbSeries, sc: Screening) -> None:
         title.title_en = tv.name_en
-        title.title_zh = tv.name_zh
         title.title_original = tv.original_name
         title.original_language = tv.original_language
         title.release_date = tv.first_air_date
         title.year = tv.first_air_date.year if tv.first_air_date else None
         title.overview_en = tv.overview_en
-        title.overview_zh = tv.overview_zh
+        if title.zh_origin in (None, "tmdb"):
+            if tv.name_zh:
+                title.title_zh = tv.name_zh
+            if tv.overview_zh:
+                title.overview_zh = tv.overview_zh
+            if tv.name_zh or tv.overview_zh:
+                title.zh_origin = "tmdb"
         title.poster_path = tv.poster_path
+        title.backdrop_path = tv.backdrop_path
         title.producers = [name for _id, name in tv.companies if name]
         title.upcoming_date = tv.next_air_date
         title.screen_suggestion = sc.suggestion
@@ -595,6 +601,10 @@ class _TmdbJob(_BaseJob):
                     tr.seasons_added += 1
             changed = se.episode_count != ts.episode_count
             se.name, se.air_date, se.episode_count = ts.name, ts.air_date, ts.episode_count
+            if ts.poster_path:
+                se.poster_path = ts.poster_path
+            if ts.overview:
+                se.overview_en = ts.overview
             self.s.flush()
             if ts.tmdb_id:
                 self._ref("season", se.id, f"season/{ts.tmdb_id}", "tmdb")
@@ -617,6 +627,8 @@ class _TmdbJob(_BaseJob):
                     tr.episodes_added += 1
             ep.name_en, ep.air_date = te.name, te.air_date
             ep.runtime_min, ep.overview = te.runtime, te.overview
+            if te.still_path:
+                ep.still_path = te.still_path
             self.s.flush()
             self._apply_episode_themes(ep)
             if te.tmdb_id:
@@ -767,6 +779,142 @@ class _YoutubeJob(_BaseJob):
         )
         self._ref("title", title.id, v.video_id, "youtube")
         return title
+
+
+def sync_season_episodes_from_tmdb(
+    s: Session,
+    settings: Settings,
+    season: Season,
+    *,
+    tmdb: Tmdb | None = None,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> int:
+    """按需从 TMDB 拉取某一季的分集与剧照（方案 A），写入主库与 raw.db。返回写入/更新的集数。"""
+    ref = s.scalar(
+        select(ExternalRef).where(
+            ExternalRef.entity_type == "title",
+            ExternalRef.entity_id == season.title_id,
+            ExternalRef.source == "tmdb",
+        )
+    )
+    if ref is None or not ref.external_id.startswith("tv/"):
+        return 0
+    tv_id = int(ref.external_id.removeprefix("tv/"))
+
+    owns_client = tmdb is None
+    raw = RawStore(settings.raw_db_path) if owns_client else None
+    client = tmdb or Tmdb(settings, raw, transport=transport, sleep=sleep)
+    try:
+        episodes = client.season(tv_id, season.season_number)
+    finally:
+        if owns_client:
+            client.close()
+        if raw:
+            raw.close()
+
+    existing = {e.episode_number: e for e in season.episodes}
+    per_ep = bool(season.title and season.title.per_episode)
+    for te in episodes:
+        ep = existing.get(te.number)
+        if ep is None:
+            ep = Episode(
+                episode_number=te.number,
+                library_status=MISSING if per_ep else None,
+            )
+            season.episodes.append(ep)
+        ep.name_en = te.name
+        ep.air_date = te.air_date
+        ep.runtime_min = te.runtime
+        ep.overview = te.overview
+        if te.still_path:
+            ep.still_path = te.still_path
+        s.flush()
+        if te.tmdb_id:
+            ext = f"episode/{te.tmdb_id}"
+            exists = s.scalar(
+                select(ExternalRef).where(
+                    ExternalRef.source == "tmdb", ExternalRef.external_id == ext
+                )
+            )
+            if not exists:
+                s.add(
+                    ExternalRef(
+                        entity_type="episode",
+                        entity_id=ep.id,
+                        source="tmdb",
+                        external_id=ext,
+                        match_method="source",
+                    )
+                )
+    if episodes and not season.episode_count:
+        season.episode_count = len(episodes)
+    s.flush()
+    return len(episodes)
+
+
+def sync_included_episodes(
+    engine: Engine,
+    settings: Settings,
+    *,
+    title_id: int | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+    progress: Callable[[str], None] = lambda _msg: None,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] | None = None,
+) -> dict[str, int]:
+    """方案 A 批量命令：为已收录普通系列（或指定作品）补拉缺失的分集与剧照。"""
+    stats = {"titles": 0, "seasons": 0, "episodes": 0, "requests": 0}
+    raw = None if dry_run else RawStore(settings.raw_db_path)
+    tmdb = None
+    with Session(engine) as s:
+        try:
+            q = (
+                select(Title)
+                .options(
+                    selectinload(Title.series_watch),
+                    selectinload(Title.seasons).selectinload(Season.episodes),
+                )
+                .where(Title.kind == "series")
+            )
+            if title_id is not None:
+                q = q.where(Title.id == title_id)
+            else:
+                q = q.where(Title.tracking_status == INCLUDED)
+            titles = [t for t in s.scalars(q) if not t.per_episode]
+            pending_seasons: list[tuple[Title, Season]] = []
+            for t in titles:
+                for se in t.seasons:
+                    if force or not se.episodes:
+                        pending_seasons.append((t, se))
+            if not pending_seasons:
+                return stats
+
+            tmdb = Tmdb(settings, raw, transport=transport, sleep=sleep)
+            touched_titles: set[int] = set()
+            for t, se in pending_seasons:
+                progress(f"[{t.display_title}] 拉取第 {se.season_number} 季分集…")
+                try:
+                    n = sync_season_episodes_from_tmdb(s, settings, se, tmdb=tmdb)
+                except NotFound:
+                    log.warning("TMDB 找不到 %s 第 %s 季，跳过", t.display_title, se.season_number)
+                    continue
+                touched_titles.add(t.id)
+                stats["seasons"] += 1
+                stats["episodes"] += n
+                if not dry_run:
+                    s.commit()
+            stats["titles"] = len(touched_titles)
+        finally:
+            if tmdb:
+                stats["requests"] = tmdb.requests
+                tmdb.close()
+            if raw:
+                raw.close()
+            if dry_run:
+                s.rollback()
+    return stats
 
 
 def record_rating(

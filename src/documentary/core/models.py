@@ -144,6 +144,8 @@ class Title(Base):
     watch_until: Mapped[date | None] = mapped_column(Date)
     library_status: Mapped[str | None] = mapped_column(String(10))  # 只对长片、视频
     poster_path: Mapped[str | None] = mapped_column(String(200))
+    backdrop_path: Mapped[str | None] = mapped_column(String(200))
+    zh_origin: Mapped[str | None] = mapped_column(String(12))  # tmdb / jellyfin / llm / manual
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -170,6 +172,10 @@ class Title(Base):
     def display_title(self) -> str:
         return self.title_zh or self.title_en or self.title_original or f"#{self.id}"
 
+    @property
+    def display_overview(self) -> str | None:
+        return self.overview_zh or self.overview_en
+
 
 class Season(Base):
     __tablename__ = "season"
@@ -179,14 +185,35 @@ class Season(Base):
     title_id: Mapped[int] = mapped_column(ForeignKey("title.id", ondelete="CASCADE"), index=True)
     season_number: Mapped[int] = mapped_column(Integer)
     name: Mapped[str | None] = mapped_column(String(300))
+    name_zh: Mapped[str | None] = mapped_column(String(300))
     air_date: Mapped[date | None] = mapped_column(Date)
     episode_count: Mapped[int | None] = mapped_column(Integer)
+    poster_path: Mapped[str | None] = mapped_column(String(200))
+    overview_en: Mapped[str | None] = mapped_column(Text)
+    overview_zh: Mapped[str | None] = mapped_column(Text)
     library_status: Mapped[str | None] = mapped_column(String(10))  # 普通系列在这里记
 
     title: Mapped[Title] = relationship(back_populates="seasons")
     episodes: Mapped[list[Episode]] = relationship(
         back_populates="season", order_by="Episode.episode_number", cascade="all, delete-orphan"
     )
+
+    @property
+    def subtitle(self) -> str | None:
+        label = (self.name_zh or self.name or "").strip()
+        if not label:
+            return None
+        generic = {
+            f"Season {self.season_number}",
+            f"Series {self.season_number}",
+            f"第 {self.season_number} 季",
+            f"第{self.season_number}季",
+        }
+        return None if label in generic else label
+
+    @property
+    def display_overview(self) -> str | None:
+        return self.overview_zh or self.overview_en
 
 
 class Episode(Base):
@@ -201,12 +228,23 @@ class Episode(Base):
     air_date: Mapped[date | None] = mapped_column(Date)
     runtime_min: Mapped[int | None] = mapped_column(Integer)
     overview: Mapped[str | None] = mapped_column(Text)
+    overview_zh: Mapped[str | None] = mapped_column(Text)
+    still_path: Mapped[str | None] = mapped_column(String(200))
+    zh_origin: Mapped[str | None] = mapped_column(String(12))  # tmdb / jellyfin / llm / manual
     library_status: Mapped[str | None] = mapped_column(String(10))  # 长青栏目在这里记
 
     season: Mapped[Season] = relationship(back_populates="episodes")
     themes: Mapped[list[EpisodeTheme]] = relationship(
         back_populates="episode", cascade="all, delete-orphan"
     )
+
+    @property
+    def display_name(self) -> str:
+        return self.name_zh or self.name_en or f"第 {self.episode_number} 集"
+
+    @property
+    def display_overview(self) -> str | None:
+        return self.overview_zh or self.overview
 
 
 class YoutubeVideo(Base):

@@ -6,7 +6,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: documentary:v0.1
+    image: documentary:v0.2.5
     container_name: documentary
     restart: always
     cpus: 0.5

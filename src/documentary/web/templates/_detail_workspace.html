@@ -1,0 +1,111 @@
+{% from "_macros.html" import tracking_badge %}
+<div id="detail-workspace">
+  <section class="card decision-bar {% if t.tracking_status == 'pending' %}is-pending{% endif %}">
+    {% if t.tracking_status == "pending" %}
+      <div class="decision-top">
+        <div class="decision-head">
+          <strong>顺手审核</strong>
+          {{ tracking_badge(t.tracking_status) }}
+          {% if t.screen_reasons %}
+            <span class="sugg-mini s-{{ t.screen_suggestion or 'none' }}">初筛：{{ SUGGESTION_ZH[t.screen_suggestion] }}</span>
+          {% endif %}
+        </div>
+        {% if next_pending_id %}
+          <a class="muted skip-link" href="/title/{{ next_pending_id }}{% if rctx_qs %}?{{ rctx_qs }}{% endif %}">跳过，看下一部待审 →</a>
+        {% endif %}
+      </div>
+      {% if t.screen_reasons %}
+        <p class="muted decision-reasons">{{ t.screen_reasons|join(" · ") }}</p>
+      {% endif %}
+
+      <div class="decision-actions">
+        <form class="decision-main-form" method="post" action="/title/{{ t.id }}/quick-review"
+              hx-post="/title/{{ t.id }}/quick-review" hx-target="#detail-workspace" hx-swap="outerHTML">
+          {% for rk, rv in rctx.items() %}{% if rv %}<input type="hidden" name="{{ rk }}" value="{{ rv }}">{% endif %}{% endfor %}
+          <button type="submit" name="action" value="include"
+                  onclick="this.form.go_next.value=''" class="ok btn-primary-ok">✓ 收录</button>
+          {% if next_pending_id %}
+            <button type="submit" name="action" value="include"
+                    onclick="this.form.go_next.value='1'" class="ok">✓ 收录并看下一部 →</button>
+          {% endif %}
+          <input type="hidden" name="go_next" value="">
+          <input name="reason" class="decision-reason-input" placeholder="排除理由（可不填）">
+          <button type="submit" name="action" value="exclude"
+                  onclick="this.form.go_next.value=''" class="bad">✗ 排除</button>
+          {% if next_pending_id %}
+            <button type="submit" name="action" value="exclude"
+                    onclick="this.form.go_next.value='1'" class="bad">✗ 排除并看下一部 →</button>
+          {% endif %}
+        </form>
+      </div>
+
+      <div class="decision-quick-row">
+        <span class="muted">一键排除：</span>
+        {% for rsn in QUICK_EXCLUDE_REASONS %}
+        <form class="inline-form" method="post" action="/title/{{ t.id }}/quick-review"
+              hx-post="/title/{{ t.id }}/quick-review" hx-target="#detail-workspace" hx-swap="outerHTML">
+          {% for rk, rv in rctx.items() %}{% if rv %}<input type="hidden" name="{{ rk }}" value="{{ rv }}">{% endif %}{% endfor %}
+          <input type="hidden" name="action" value="exclude">
+          <input type="hidden" name="reason" value="{{ rsn }}">
+          {% if next_pending_id %}<input type="hidden" name="go_next" value="1">{% endif %}
+          <button type="submit" class="chip chip-bad">✗ {{ rsn }}{% if next_pending_id %} →{% endif %}</button>
+        </form>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="decision-top">
+        <div class="decision-head">
+          {{ tracking_badge(t.tracking_status) }}
+          <span class="muted">{{ t.tracking_reason or "" }}</span>
+        </div>
+        <div class="decision-quick-switch">
+          <form class="inline-form" method="post" action="/title/{{ t.id }}/quick-review"
+                hx-post="/title/{{ t.id }}/quick-review" hx-target="#detail-workspace" hx-swap="outerHTML">
+            {% if t.tracking_status != "included" %}
+              <button type="submit" name="action" value="include" class="ok btn-sm">改为收录</button>
+            {% endif %}
+            {% if t.tracking_status != "excluded" %}
+              <button type="submit" name="action" value="exclude" class="bad btn-sm">改为排除</button>
+            {% endif %}
+            {% if t.tracking_status != "pending" %}
+              <button type="submit" name="action" value="pending" class="btn-sm">退回待审</button>
+            {% endif %}
+          </form>
+          {% if next_pending_id %}
+            <a class="btn-sm btn-ghost" href="/title/{{ next_pending_id }}{% if rctx_qs %}?{{ rctx_qs }}{% endif %}">下一部待审 →</a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="decision-tools">
+      <details class="inline-tool">
+        <summary>修改作品主题标签</summary>
+        <form method="post" action="/title/{{ t.id }}/themes">
+          {% set mine = t.themes|map(attribute="theme.key")|list %}
+          <div class="themegrid">
+          {% for th in themes %}
+            <label class="{{ 'parent' if not th.parent_key }}"><input type="checkbox" name="themes" value="{{ th.key }}" {% if th.key in mine %}checked{% endif %}> {{ th.name }}</label>
+          {% endfor %}
+          </div>
+          <button type="submit" class="ok">保存主题</button>
+        </form>
+      </details>
+
+      <details class="inline-tool">
+        <summary>编辑中文片名 / 简介</summary>
+        <form class="zh-edit-form" method="post" action="/title/{{ t.id }}/zh">
+          <label>中文片名
+            <input name="title_zh" value="{{ t.title_zh or '' }}" placeholder="输入或修正简体中文译名">
+          </label>
+          <label>中文简介
+            <textarea name="overview_zh" rows="3" placeholder="输入简体中文简介（人工保存后将锁定为最高优先级）">{{ t.overview_zh or '' }}</textarea>
+          </label>
+          <button type="submit" class="ok">保存中文信息</button>
+        </form>
+      </details>
+    </div>
+  </section>
+
+  {% include "_library.html" %}
+</div>

@@ -34,6 +34,8 @@ class TmdbSeason:
     air_date: date | None
     episode_count: int | None
     tmdb_id: int | None
+    poster_path: str | None = None
+    overview: str | None = None
 
 
 @dataclass
@@ -44,6 +46,7 @@ class TmdbEpisode:
     runtime: int | None
     overview: str | None
     tmdb_id: int | None
+    still_path: str | None = None
 
 
 @dataclass
@@ -64,6 +67,7 @@ class TmdbSeries:
     vote_average: float | None = None
     vote_count: int | None = None
     poster_path: str | None = None
+    backdrop_path: str | None = None
     seasons: list[TmdbSeason] = field(default_factory=list)
     next_air_date: date | None = None
 
@@ -170,6 +174,7 @@ def parse_series(d: dict[str, Any]) -> TmdbSeries:
         vote_average=d.get("vote_average"),
         vote_count=d.get("vote_count"),
         poster_path=_s(d.get("poster_path")),
+        backdrop_path=_s(d.get("backdrop_path")),
         seasons=[
             TmdbSeason(
                 number=int(s["season_number"]),
@@ -177,6 +182,8 @@ def parse_series(d: dict[str, Any]) -> TmdbSeries:
                 air_date=_date(s.get("air_date")),
                 episode_count=s.get("episode_count"),
                 tmdb_id=s.get("id"),
+                poster_path=_s(s.get("poster_path")),
+                overview=_s(s.get("overview")),
             )
             for s in d.get("seasons") or []
         ],
@@ -192,22 +199,32 @@ def parse_episode(e: dict[str, Any]) -> TmdbEpisode:
         runtime=e.get("runtime"),
         overview=_s(e.get("overview")),
         tmdb_id=e.get("id"),
+        still_path=_s(e.get("still_path")),
     )
 
 
 def _zh_translation(d: dict[str, Any]) -> dict[str, Any]:
     items = (d.get("translations") or {}).get("translations") or []
     zh = {t.get("iso_3166_1"): t.get("data") or {} for t in items if t.get("iso_639_1") == "zh"}
-    for region in _ZH_REGIONS:
-        data = zh.get(region) or {}
-        if _s(data.get("name")):
-            # 简介可能只有别的地区有，缺了就往后找
-            overview = next(
-                (zh[r]["overview"] for r in _ZH_REGIONS if _s((zh.get(r) or {}).get("overview"))),
-                None,
-            )
-            return {"name": data["name"], "overview": overview}
-    return {}
+    name = next(
+        (
+            _s((zh.get(r) or {}).get("name"))
+            for r in _ZH_REGIONS
+            if _s((zh.get(r) or {}).get("name"))
+        ),
+        None,
+    )
+    overview = next(
+        (
+            _s((zh.get(r) or {}).get("overview"))
+            for r in _ZH_REGIONS
+            if _s((zh.get(r) or {}).get("overview"))
+        ),
+        None,
+    )
+    if not name and not overview:
+        return {}
+    return {"name": name, "overview": overview}
 
 
 def _s(v: Any) -> str | None:

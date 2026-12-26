@@ -12,7 +12,9 @@
     <div class="wrap topbar-in">
       <a class="brand" href="/">纪录片跟踪 <span class="version">v{{ version }}</span></a>
       <nav aria-label="主导航">
-        <a href="/titles" class="{% if nav_path == '/titles' %}on{% endif %}">作品</a>
+        <a href="/titles" class="{% if nav_path == '/titles' and nav_tab != 'youtube' %}on{% endif %}">纪录片</a>
+        <a href="/evergreen" class="{% if nav_path == '/evergreen' %}on{% endif %}">长青栏目</a>
+        <a href="/titles?tab=youtube" class="{% if nav_path == '/titles' and nav_tab == 'youtube' %}on{% endif %}">YouTube</a>
         <a href="/to-download" class="{% if nav_path == '/to-download' %}on{% endif %}">待下载</a>
         <a href="/review" class="{% if nav_path == '/review' %}on{% endif %}">审核{% if pending_badge %}<span class="nav-pill">{{ pending_badge }}</span>{% endif %}</a>
         <a href="/" class="{% if nav_path == '/' %}on{% endif %}">概览</a>
@@ -26,5 +28,43 @@
   <main class="wrap">
     {% block content %}{% endblock %}
   </main>
+
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden onclick="closeDrawer()"></div>
+  <aside id="drawer" class="drawer" aria-label="快速预览" hidden>
+    <div class="drawer-top">
+      <span class="muted">快速预览与顺手审核</span>
+      <button type="button" class="drawer-close" onclick="closeDrawer()" aria-label="关闭">✕ 关闭</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <script>
+    function openDrawer() {
+      var d = document.getElementById('drawer');
+      var b = document.getElementById('drawer-backdrop');
+      if (d && b) {
+        d.hidden = false;
+        b.hidden = false;
+        document.body.classList.add('drawer-open');
+      }
+    }
+    function closeDrawer() {
+      var d = document.getElementById('drawer');
+      var b = document.getElementById('drawer-backdrop');
+      if (d && b) {
+        d.hidden = true;
+        b.hidden = true;
+        document.body.classList.remove('drawer-open');
+      }
+    }
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') closeDrawer();
+    });
+    document.addEventListener('htmx:afterSwap', function(e) {
+      if (e.detail && e.detail.target && e.detail.target.id === 'drawer-body') {
+        openDrawer();
+      }
+    });
+  </script>
 </body>
 </html>
