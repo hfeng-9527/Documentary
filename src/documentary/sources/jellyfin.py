@@ -20,6 +20,7 @@ from documentary.core.http import HttpClient, SourceError
 from documentary.core.raw import RawStore
 
 INCLUDE_ITEM_TYPES = "Movie,Series,Season,Episode"
+ALLOWED_ITEM_TYPES = frozenset({"Movie", "Series", "Season", "Episode"})
 ITEM_FIELDS = (
     "ProviderIds,Overview,Path,ProductionYear,PremiereDate,"
     "ParentIndexNumber,IndexNumber,SeriesId,SeasonId,SeriesName,OriginalTitle"
@@ -53,19 +54,20 @@ class JellyfinMediaItem:
     episode_number: int | None = None
     tmdb_id: str | None = None
     imdb_id: str | None = None
+    youtube_id: str | None = None
     path: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property
     def has_external_id(self) -> bool:
-        return bool(self.tmdb_id or self.imdb_id)
+        return bool(self.tmdb_id or self.imdb_id or self.youtube_id)
 
 
 def parse_item(d: dict[str, Any]) -> JellyfinMediaItem | None:
     """将 Jellyfin /Items 返回的单条记录规范化为 JellyfinMediaItem。"""
     jid = _s(d.get("Id"))
     item_type = _s(d.get("Type"))
-    if not jid or not item_type:
+    if not jid or not item_type or item_type not in ALLOWED_ITEM_TYPES:
         return None
     name = _s(d.get("Name")) or jid
 
@@ -79,6 +81,7 @@ def parse_item(d: dict[str, Any]) -> JellyfinMediaItem | None:
 
     tmdb_id = pids.get("tmdb")
     imdb_id = pids.get("imdb")
+    youtube_id = pids.get("youtube")
     if imdb_id and not imdb_id.lower().startswith("tt") and imdb_id.isdigit():
         imdb_id = f"tt{imdb_id}"
 
@@ -115,6 +118,7 @@ def parse_item(d: dict[str, Any]) -> JellyfinMediaItem | None:
         episode_number=episode_number,
         tmdb_id=tmdb_id,
         imdb_id=imdb_id,
+        youtube_id=youtube_id,
         path=_s(d.get("Path")),
         raw=d,
     )
@@ -194,6 +198,7 @@ class Jellyfin:
                 f"{self.base_url}/Items",
                 params={
                     "Recursive": "true",
+                    "CollapseBoxSetItems": "false",
                     "IncludeItemTypes": INCLUDE_ITEM_TYPES,
                     "Fields": ITEM_FIELDS,
                     "StartIndex": start,

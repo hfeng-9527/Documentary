@@ -124,7 +124,17 @@ def _seed_catalog(engine) -> dict[str, int]:
         se5 = Season(season_number=1, library_status=MISSING)
         t5.seasons.append(se5)
 
-        s.add_all([t1, t2, t3, t4, t5])
+        # 6. YouTube 科普视频（external_ref youtube/ytVidHit001）
+        t6 = Title(
+            kind="video",
+            title_en="Why It Was Almost Impossible to Make the Blue LED",
+            year=2024,
+            discovered_via="channel",
+            tracking_status=PENDING,
+            library_status=MISSING,
+        )
+
+        s.add_all([t1, t2, t3, t4, t5, t6])
         s.flush()
 
         s.add_all(
@@ -144,6 +154,12 @@ def _seed_catalog(engine) -> dict[str, int]:
                 ExternalRef(
                     entity_type="title", entity_id=t5.id, source="tmdb", external_id="tv/800101"
                 ),
+                ExternalRef(
+                    entity_type="title",
+                    entity_id=t6.id,
+                    source="youtube",
+                    external_id="ytVidHit001",
+                ),
             ]
         )
         s.commit()
@@ -159,6 +175,7 @@ def _seed_catalog(engine) -> dict[str, int]:
             "t4": t4.id,
             "t5": t5.id,
             "se5": se5.id,
+            "t6": t6.id,
         }
 
 
@@ -233,8 +250,8 @@ def test_sync_jellyfin_exact_match_promote_zh_and_idempotency(settings, tmp_path
             transport=FakeJellyfin(),
         )
         assert dry.dry_run and snap_path.is_file()
-        assert dry.matched_titles == 4
-        assert dry.promoted_included == 3  # t1(pending), t2(excluded), t4(pending)
+        assert dry.matched_titles == 5
+        assert dry.promoted_included == 4  # t1(pending), t2(excluded), t4(pending), t6(youtube)
         with Session(engine) as s:
             assert s.get(Title, ids["t1"]).tracking_status == PENDING
             assert s.get(Title, ids["t2"]).tracking_status == EXCLUDED
@@ -243,10 +260,10 @@ def test_sync_jellyfin_exact_match_promote_zh_and_idempotency(settings, tmp_path
         # 2. 正式离线从快照同步（验证 --from-snapshot）
         res = sync_jellyfin(engine, jf_s, from_snapshot_path=snap_path)
         assert res.requests == 0
-        assert res.matched_titles == 4
-        assert res.promoted_included == 3
-        assert res.skipped_outside == 3  # outside movie + outside series + outside episode
-        assert res.unmatched_items == 2  # unmatched series + its episode
+        assert res.matched_titles == 5
+        assert res.promoted_included == 4
+        assert res.skipped_outside == 4  # outside movie/series/ep + untracked youtube
+        assert res.unmatched_items == 2  # unmatched series + its episode（BoxSet 已过滤）
 
         with Session(engine) as s:
             # t1: pending -> included, season 1 -> have, zh_origin tmdb -> jellyfin
@@ -280,6 +297,17 @@ def test_sync_jellyfin_exact_match_promote_zh_and_idempotency(settings, tmp_path
             assert t4.tracking_status == INCLUDED and t4.library_status == HAVE
             assert t5.tracking_status == PENDING
             assert s.get(Season, ids["se5"]).library_status == MISSING
+
+            # t6: YouTube 编号精确匹配，自动收录 + 已入库 + 同步中文
+            t6 = s.get(Title, ids["t6"])
+            assert t6.tracking_status == INCLUDED and t6.library_status == HAVE
+            assert t6.title_zh == "蓝光 LED 为什么几乎造不出来" and t6.zh_origin == "jellyfin"
+            assert (
+                s.scalar(
+                    select(JellyfinItem).where(JellyfinItem.jellyfin_id == "jf-boxset-ignored")
+                )
+                is None
+            )
 
             # status_event.actor 全部记为 jellyfin
             actors = {ev.actor for ev in s.scalars(select(StatusEvent))}

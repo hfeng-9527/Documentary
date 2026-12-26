@@ -2,6 +2,12 @@
 
 每个版本写：新增了什么、修了什么、需要你手动做的事。
 
+## v0.3.1 — 热修：Jellyfin 展开合集（`CollapseBoxSetItems=false`）并支持 YouTube 编号精确匹配
+
+**修复与增强**
+- `sources/jellyfin.py` 请求 `/Items` 显式传 `CollapseBoxSetItems=false` 并过滤 `BoxSet` 合集对象，修复放入 Jellyfin 合集的剧集与电影被折叠隐藏的问题
+- 新增 `ProviderIds.youtube` 精确编号匹配：已跟踪频道的 YouTube 科普视频可自动匹配入库并对齐中文片名/简介；未跟踪频道的 YouTube 视频自动记为库外影片静默跳过，不再污染 `/jellyfin/unmatched`
+
 ## v0.3.0 — 阶段 3：Jellyfin 只读对齐、译名同步与单集详情
 
 **新增**

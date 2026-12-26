@@ -232,6 +232,8 @@ def test_jellyfin_unmatched_page_bind_ignore_and_xss_safety(settings):
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r_unm.text
     assert "<script>alert(1)</script>" not in r_unm.text
     assert "Regular Action Movie" not in r_unm.text
+    assert "未跟踪频道的工程视频" not in r_unm.text
+    assert "科学与探索合集" not in r_unm.text
     assert "包含 1 条下属未匹配季/集" in r_unm.text
 
     engine = make_engine(jf_s)

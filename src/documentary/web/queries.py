@@ -1016,11 +1016,14 @@ def _classify_jellyfin_rows(rows: list[JellyfinItem]) -> dict:
             if r.ignored:
                 ignored.append(r)
             continue
-        # 有 TMDB/IMDb 编号或父剧有编号的属于库外普通影片，不进未匹配页
-        if r.tmdb_id or r.imdb_id:
+        # 有外部编号（TMDB/IMDb/YouTube）或父剧在库外的属于无关影片，不进未匹配页
+        if r.match_method == "outside" or r.tmdb_id or r.imdb_id:
             continue
         if parent is not None and (
-            parent.tmdb_id or parent.imdb_id or parent.entity_id is not None
+            parent.match_method == "outside"
+            or parent.tmdb_id
+            or parent.imdb_id
+            or parent.entity_id is not None
         ):
             continue
         raw_unmatched.append(r)
