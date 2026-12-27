@@ -2,6 +2,11 @@
 
 每个版本写：新增了什么、修了什么、需要你手动做的事。
 
+## v0.3.4.2 — 热修：修复移动端筛选栏 CSS Grid 横向撑宽溢出
+
+**修复**
+- 为 `.rail-in` 与 `.rail-collapsible` 显式设置 `grid-template-columns: minmax(0, 1fr)` 并为 `.rail-row` / `.rail-lab` / 移动端 `<select>` 补充 `min-width: 0` 约束，确保 `/titles`（收起与展开态）及 `/review` 在 iPhone 窄屏下 0 横向溢出，芯片条仅在内部流畅横滑
+
 ## v0.3.4.1 — 筛选栏与移动端导航瘦身精修 + 新增「按集精选」筛选胶囊
 
 **优化与新增**
