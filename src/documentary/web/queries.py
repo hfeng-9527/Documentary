@@ -85,6 +85,7 @@ class Filters:
     channel: str = ""
     theme: str = ""
     kind: str = ""
+    per_episode: bool = False  # True = 仅按集精选系列（NOVA / 地平线 / 造物工厂等）
     year_from: int | None = None
     year_to: int | None = None
     library: str = ""
@@ -100,7 +101,7 @@ class Filters:
             return self.tab
         if self.channel or self.kind == "video":
             return "youtube"
-        if self.brand or self.kind in ("series", "film"):
+        if self.brand or self.per_episode or self.kind in ("series", "film"):
             return "tv"
         if self.status == ALL_STATUS:
             return "all"
@@ -112,21 +113,25 @@ class Filters:
         for k, v in d.items():
             if v in (None, "", False):
                 continue
-            cleaned[k] = v
+            if k == "per_episode" and v is True:
+                cleaned[k] = "1"
+            else:
+                cleaned[k] = v
         return urlencode(cleaned)
 
     @property
-    def has_active_filters(self) -> bool:
-        return bool(
-            self.brand
-            or self.channel
-            or self.theme
-            or self.kind
-            or self.year_from
-            or self.year_to
-            or self.library
-            or self.q
+    def active_advanced_filter_count(self) -> int:
+        """折叠筛选区中已生效的条件组数（来源/形态、主题、年份、页内关键词）。"""
+        return (
+            int(bool(self.brand or self.channel or self.kind or self.per_episode))
+            + int(bool(self.theme))
+            + int(bool(self.year_from or self.year_to))
+            + int(bool(self.q))
         )
+
+    @property
+    def has_active_filters(self) -> bool:
+        return bool(self.active_advanced_filter_count or self.library)
 
 
 @dataclass
@@ -252,6 +257,10 @@ def _apply_common_title_filters(q, f: Filters, eff_tab: str):
         q = q.join(Channel, Title.channel_id == Channel.id).where(Channel.key == f.channel)
     if f.kind:
         q = q.where(Title.kind == f.kind)
+    if f.per_episode:
+        q = q.join(SeriesWatch, Title.series_watch_id == SeriesWatch.id).where(
+            SeriesWatch.per_episode.is_(True)
+        )
     if f.theme:
         sub = (
             select(TitleTheme.title_id)
@@ -275,7 +284,16 @@ def _apply_common_title_filters(q, f: Filters, eff_tab: str):
 
 def _filtered_status_counts(s: Session, f: Filters, eff_tab: str) -> dict[str, int]:
     """状态芯片计数：有筛选条件时联动统计，无筛选时直接 SQL 聚合。"""
-    if not (f.brand or f.channel or f.kind or f.theme or f.q or f.year_from or f.year_to):
+    if not (
+        f.brand
+        or f.channel
+        or f.kind
+        or f.per_episode
+        or f.theme
+        or f.q
+        or f.year_from
+        or f.year_to
+    ):
         return _tab_status_counts(s, eff_tab)
     q = select(Title).options(
         selectinload(Title.series_watch),

@@ -76,7 +76,7 @@ wheels = [
 
 [[package]]
 name = "documentary"
-version = "0.3.4"
+version = "0.3.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

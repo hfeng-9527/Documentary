@@ -101,7 +101,9 @@
       if (!rail) return;
       var open = rail.classList.toggle('rail-mobile-open');
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      btn.textContent = open ? '收起筛选 ▲' : '展开筛选 ▼';
+      var openTxt = btn.getAttribute('data-open-label') || '收起 ▲';
+      var closedTxt = btn.getAttribute('data-closed-label') || '筛选 ▼';
+      btn.textContent = open ? openTxt : closedTxt;
     }
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape') closeDrawer();
