@@ -89,23 +89,42 @@
   </div>
 
   <div class="season-active-bar" style="margin-top:.85rem;">
-    <div class="season-active-info">
-      {% if t.per_episode %}
-        <strong>本集片源状态</strong>
-        <span class="libsum l-{{ ep.library_status or 'missing' }}">{{ LIBRARY_ZH.get(ep.library_status or 'missing', '未入库') }}</span>
-      {% else %}
+    {% if t.per_episode %}
+      {% set ep_st = ep.tracking_status or 'pending' %}
+      <div class="season-active-info">
+        <strong>本集收录与片源</strong>
+        {{ tracking_badge(ep_st) }}
+        {% if ep_st == "included" %}
+          <span class="libsum l-{{ ep.library_status or 'missing' }}">{{ LIBRARY_ZH.get(ep.library_status or 'missing', '未入库') }}</span>
+        {% endif %}
+      </div>
+      <div class="ep-mark-group">
+        <form class="inline-form" method="post" action="/episode/{{ ep.id }}/tracking">
+          <input type="hidden" name="scope" value="episode_page">
+          {% if ep_st != "included" %}
+            <button type="submit" name="action" value="include" class="ok btn-primary-ok btn-sm">✓ 收录本集</button>
+          {% endif %}
+          {% if ep_st != "excluded" %}
+            <button type="submit" name="action" value="exclude" class="bad btn-sm">✗ 排除</button>
+          {% endif %}
+          {% if ep_st != "pending" %}
+            <button type="submit" name="action" value="pending" class="btn-sm btn-ghost">退回待审</button>
+          {% endif %}
+        </form>
+        {% if ep_st == "included" %}
+          {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#ep-controls", "片源", extra={"scope": "episode_page"}) }}
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="season-active-info">
         <strong>所属第 {{ se.season_number }} 季片源状态</strong>
         {% if t.tracking_status == 'included' %}
           <span class="libsum l-{{ se.library_status or 'missing' }}">{{ LIBRARY_ZH.get(se.library_status or 'missing', '未入库') }}</span>
         {% else %}
           <span class="muted">（所属作品收录后可标片源）</span>
         {% endif %}
-      {% endif %}
-    </div>
-    {% if t.tracking_status == "included" %}
-      {% if t.per_episode %}
-        {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#ep-controls", extra={"scope": "episode_page"}) }}
-      {% else %}
+      </div>
+      {% if t.tracking_status == "included" %}
         {{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#ep-controls", "整季标记", extra={"scope": "episode_page", "episode_id": ep.id}) }}
       {% endif %}
     {% endif %}
@@ -178,15 +197,17 @@
   {% endif %}
 
   {% if events %}
-    <h3 style="margin-top:1rem;">片源变更历史</h3>
+    <h3 style="margin-top:1rem;">状态变更历史</h3>
     <table>
-      <thead><tr><th>时间</th><th>对象</th><th>变化</th><th>来源</th><th>理由</th></tr></thead>
+      <thead><tr><th>时间</th><th>对象</th><th>类型</th><th>变化</th><th>来源</th><th>理由</th></tr></thead>
       <tbody>
       {% for e in events %}
+        {% set val_map = TRACKING_ZH if e.field == "tracking" else LIBRARY_ZH %}
         <tr>
           <td>{{ e.at|localtime("%Y-%m-%d %H:%M") }}</td>
           <td>{{ "本集" if e.entity_type == "episode" else "所属季" }}</td>
-          <td>{{ LIBRARY_ZH.get(e.old_value, e.old_value or "—") }} → {{ LIBRARY_ZH.get(e.new_value, e.new_value) }}</td>
+          <td>{{ "收录" if e.field == "tracking" else "片源" }}</td>
+          <td>{{ val_map.get(e.old_value, e.old_value or "—") }} → {{ val_map.get(e.new_value, e.new_value) }}</td>
           <td>{{ ACTOR_ZH.get(e.actor, e.actor) }}{% if e.run_id %} · 任务 #{{ e.run_id }}{% endif %}</td>
           <td>{{ e.reason or "" }}</td>
         </tr>

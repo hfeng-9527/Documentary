@@ -58,26 +58,51 @@
   </div>
 
   <div class="decision-bar compact">
-    <div class="decision-head">
-      <strong>{% if t.per_episode %}本集片源状态{% else %}所属第 {{ se.season_number }} 季片源状态{% endif %}</strong>
-      {% if t.per_episode %}
-        <span class="libsum l-{{ ep.library_status or 'missing' }}">{{ LIBRARY_ZH.get(ep.library_status or 'missing', '未入库') }}</span>
-      {% elif t.tracking_status == 'included' %}
-        <span class="libsum l-{{ se.library_status or 'missing' }}">{{ LIBRARY_ZH.get(se.library_status or 'missing', '未入库') }}</span>
-      {% else %}
-        {{ tracking_badge(t.tracking_status) }}
+    {% if t.per_episode %}
+      {% set ep_st = ep.tracking_status or 'pending' %}
+      <div class="decision-head">
+        <strong>本集收录与片源</strong>
+        {{ tracking_badge(ep_st) }}
+        {% if ep_st == "included" %}
+          <span class="libsum l-{{ ep.library_status or 'missing' }}">{{ LIBRARY_ZH.get(ep.library_status or 'missing', '未入库') }}</span>
+        {% endif %}
+      </div>
+      <div class="decision-btns">
+        <form class="inline-form" method="post" action="/episode/{{ ep.id }}/tracking"
+              hx-post="/episode/{{ ep.id }}/tracking" hx-target="#drawer-inner" hx-swap="outerHTML">
+          <input type="hidden" name="scope" value="drawer">
+          {% if ep_st != "included" %}
+            <button type="submit" name="action" value="include" class="ok btn-primary-ok">✓ 收录本集</button>
+          {% endif %}
+          {% if ep_st != "excluded" %}
+            <button type="submit" name="action" value="exclude" class="bad">✗ 排除</button>
+          {% endif %}
+          {% if ep_st != "pending" %}
+            <button type="submit" name="action" value="pending" class="btn-ghost">退回待审</button>
+          {% endif %}
+        </form>
+      </div>
+      {% if ep_st == "included" %}
+      <div class="decision-btns">
+        {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#drawer-inner", "片源", extra={"scope": "drawer"}) }}
+      </div>
       {% endif %}
-    </div>
-    {% if t.tracking_status == "included" %}
-    <div class="decision-btns">
-      {% if t.per_episode %}
-        {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#drawer-inner", extra={"scope": "drawer"}) }}
-      {% else %}
-        {{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#drawer-inner", "第 " ~ se.season_number ~ " 季", extra={"scope": "drawer", "episode_id": ep.id}) }}
-      {% endif %}
-    </div>
     {% else %}
-      <p class="muted" style="margin:.25rem 0 0;font-size:.82rem;">所属作品当前为「{{ TRACKING_ZH.get(t.tracking_status, t.tracking_status) }}」，收录后可标片源。</p>
+      <div class="decision-head">
+        <strong>所属第 {{ se.season_number }} 季片源状态</strong>
+        {% if t.tracking_status == 'included' %}
+          <span class="libsum l-{{ se.library_status or 'missing' }}">{{ LIBRARY_ZH.get(se.library_status or 'missing', '未入库') }}</span>
+        {% else %}
+          {{ tracking_badge(t.tracking_status) }}
+        {% endif %}
+      </div>
+      {% if t.tracking_status == "included" %}
+      <div class="decision-btns">
+        {{ lib_buttons("/library/season/" ~ se.id, se.library_status, "#drawer-inner", "第 " ~ se.season_number ~ " 季", extra={"scope": "drawer", "episode_id": ep.id}) }}
+      </div>
+      {% else %}
+        <p class="muted" style="margin:.25rem 0 0;font-size:.82rem;">所属作品当前为「{{ TRACKING_ZH.get(t.tracking_status, t.tracking_status) }}」，收录后可标片源。</p>
+      {% endif %}
     {% endif %}
   </div>
 

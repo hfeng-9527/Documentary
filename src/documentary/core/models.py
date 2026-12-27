@@ -231,7 +231,10 @@ class Episode(Base):
     overview_zh: Mapped[str | None] = mapped_column(Text)
     still_path: Mapped[str | None] = mapped_column(String(200))
     zh_origin: Mapped[str | None] = mapped_column(String(12))  # tmdb / jellyfin / llm / manual
-    library_status: Mapped[str | None] = mapped_column(String(10))  # 长青栏目在这里记
+    tracking_status: Mapped[str | None] = mapped_column(
+        String(10)
+    )  # 按集管理系列：pending / included / excluded
+    library_status: Mapped[str | None] = mapped_column(String(10))  # 按集管理系列在这里记
 
     season: Mapped[Season] = relationship(back_populates="episodes")
     themes: Mapped[list[EpisodeTheme]] = relationship(

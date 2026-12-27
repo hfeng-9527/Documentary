@@ -2,10 +2,10 @@
 
 {% macro _cover_tone(t) -%}
   {%- if t.kind == "video" -%}tone-yt
-  {%- elif t.series_watch -%}tone-sw
   {%- elif t.brand and t.brand.code == "UK-2" -%}tone-uk2
   {%- elif t.brand and t.brand.code == "UK-1" -%}tone-uk1
   {%- elif t.brand and t.brand.code == "US-5" -%}tone-us5
+  {%- elif t.series_watch -%}tone-sw
   {%- else -%}tone-other
   {%- endif -%}
 {%- endmacro %}
@@ -71,8 +71,6 @@
 {% macro source_badge(t) -%}
   {% if t.kind == "video" and t.channel %}
     <span class="src-badge"><span class="dot dot-yt"></span>YouTube · {{ t.channel.name }}</span>
-  {% elif t.series_watch %}
-    <span class="src-badge"><span class="dot dot-sw"></span>重点栏目{% if t.brand %} · {{ t.brand.name }}{% endif %}</span>
   {% elif t.brand %}
     {% set dot_cls = "dot-uk2" if t.brand.code == "UK-2" else ("dot-uk1" if t.brand.code == "UK-1" else ("dot-us5" if t.brand.code == "US-5" else "dot-other")) %}
     <span class="src-badge"><span class="dot {{ dot_cls }}"></span>{{ t.brand.name }}</span>

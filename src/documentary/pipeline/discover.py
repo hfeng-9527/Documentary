@@ -776,7 +776,11 @@ class _TmdbJob(_BaseJob):
                 continue
             ep = existing.get(te.number)
             if ep is None:
-                ep = Episode(episode_number=te.number, library_status=MISSING)
+                ep = Episode(
+                    episode_number=te.number,
+                    tracking_status=PENDING,
+                    library_status=MISSING,
+                )
                 se.episodes.append(ep)
                 if tr:
                     tr.episodes_added += 1
@@ -975,6 +979,7 @@ def sync_season_episodes_from_tmdb(
         if ep is None:
             ep = Episode(
                 episode_number=te.number,
+                tracking_status=PENDING if per_ep else None,
                 library_status=MISSING if per_ep else None,
             )
             season.episodes.append(ep)

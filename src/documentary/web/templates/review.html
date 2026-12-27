@@ -59,6 +59,16 @@
 <div class="page-head">
   <h1>审核 <small class="muted">待审核 {{ total }} 条{% if review_page.pages > 1 %}（第 {{ review_page.page }} / {{ review_page.pages }} 页）{% endif %}</small></h1>
   <p class="muted" style="margin:0">提示：点任意作品的「快速预览」或进详情页可看完整季/集信息并顺手连审；这里适合快速按组清噪音。</p>
+  {% if ep_series_pending %}
+  <div class="ep-series-strip">
+    <span class="muted">按集精选待挑选：</span>
+    {% for item in ep_series_pending %}
+      <a class="chip" href="/title/{{ item.title.id }}?view=theme&ep_status=pending">
+        {{ item.title.display_title }} <span class="chip-num">{{ item.pending }} 集{% if item.included %} · 已选 {{ item.included }}{% endif %}</span>
+      </a>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>
 
 {% if not groups %}

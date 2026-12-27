@@ -30,6 +30,7 @@ from documentary.core.models import (
 )
 from documentary.pipeline.prescreen import EXCLUDE, INCLUDE
 from documentary.pipeline.states import (
+    EXCLUDED,
     HAVE,
     INCLUDED,
     MISSING,
@@ -44,6 +45,12 @@ PAGE_SIZE = 50
 EP_PAGE_SIZE = 30
 JF_MATCHED_PAGE_SIZE = 30
 ALL_STATUS = "all"
+EP_STATUS_ZH = {
+    INCLUDED: "已收录",
+    PENDING: "待审核",
+    ALL_STATUS: "全部",
+    EXCLUDED: "已排除",
+}
 TABS = {"tv": "电视纪录片", "youtube": "YouTube 科普", "all": "全部形态"}
 SORTS = {"year": "最新在前", "rating": "高分优先（加权）", "title": "标题"}
 REVIEW_SORTS = {"group": "按来源分组", "rating": "高分优先（加权）", "year": "最新优先"}
@@ -78,8 +85,6 @@ class Filters:
     channel: str = ""
     theme: str = ""
     kind: str = ""
-    series_only: bool = False
-    compact: bool = False  # True = 排除长青栏目（待下载聚焦短系列/长片/视频）
     year_from: int | None = None
     year_to: int | None = None
     library: str = ""
@@ -95,7 +100,7 @@ class Filters:
             return self.tab
         if self.channel or self.kind == "video":
             return "youtube"
-        if self.brand or self.series_only or self.kind in ("series", "film"):
+        if self.brand or self.kind in ("series", "film"):
             return "tv"
         if self.status == ALL_STATUS:
             return "all"
@@ -107,10 +112,7 @@ class Filters:
         for k, v in d.items():
             if v in (None, "", False):
                 continue
-            if k in ("series_only", "compact") and v is True:
-                cleaned[k] = "1"
-            else:
-                cleaned[k] = v
+            cleaned[k] = v
         return urlencode(cleaned)
 
     @property
@@ -120,8 +122,6 @@ class Filters:
             or self.channel
             or self.theme
             or self.kind
-            or self.series_only
-            or self.compact
             or self.year_from
             or self.year_to
             or self.library
@@ -244,7 +244,6 @@ def _apply_common_title_filters(q, f: Filters, eff_tab: str):
     if f.brand == "none":
         q = q.where(
             Title.brand_id.is_(None),
-            Title.series_watch_id.is_(None),
             Title.kind == "series",
         )
     elif f.brand:
@@ -253,10 +252,6 @@ def _apply_common_title_filters(q, f: Filters, eff_tab: str):
         q = q.join(Channel, Title.channel_id == Channel.id).where(Channel.key == f.channel)
     if f.kind:
         q = q.where(Title.kind == f.kind)
-    if f.series_only:
-        q = q.join(SeriesWatch, Title.series_watch_id == SeriesWatch.id).where(
-            SeriesWatch.per_episode.is_(True)
-        )
     if f.theme:
         sub = (
             select(TitleTheme.title_id)
@@ -280,17 +275,7 @@ def _apply_common_title_filters(q, f: Filters, eff_tab: str):
 
 def _filtered_status_counts(s: Session, f: Filters, eff_tab: str) -> dict[str, int]:
     """状态芯片计数：有筛选条件时联动统计，无筛选时直接 SQL 聚合。"""
-    if not (
-        f.brand
-        or f.channel
-        or f.kind
-        or f.series_only
-        or f.compact
-        or f.theme
-        or f.q
-        or f.year_from
-        or f.year_to
-    ):
+    if not (f.brand or f.channel or f.kind or f.theme or f.q or f.year_from or f.year_to):
         return _tab_status_counts(s, eff_tab)
     q = select(Title).options(
         selectinload(Title.series_watch),
@@ -298,8 +283,6 @@ def _filtered_status_counts(s: Session, f: Filters, eff_tab: str) -> dict[str, i
     )
     q = _apply_common_title_filters(q, f, eff_tab)
     titles = list(s.scalars(q))
-    if f.compact:
-        titles = [t for t in titles if not t.per_episode]
     if f.year_from or f.year_to:
         titles = [t for t in titles if _title_matches_years(t, f.year_from, f.year_to)]
     by_st: dict[str, int] = {}
@@ -327,8 +310,6 @@ def _build_title_rows(s: Session, f: Filters, *, to_download: bool = False) -> l
         q = q.where(Title.tracking_status == f.status)
 
     titles = list(s.scalars(q))
-    if f.compact:
-        titles = [t for t in titles if not t.per_episode]
     if f.year_from or f.year_to:
         titles = [t for t in titles if _title_matches_years(t, f.year_from, f.year_to)]
 
@@ -920,6 +901,7 @@ class EpisodeThemeGroup:
 def episode_theme_context(
     title: Title,
     *,
+    ep_status: str = "",
     ep_theme: str = "",
     ep_year: int | None = None,
     ep_lib: str = "",
@@ -928,18 +910,30 @@ def episode_theme_context(
     page_size: int = EP_PAGE_SIZE,
     all_themes_list: list[Theme] | None = None,
 ) -> dict:
-    """构建长青栏目单集二级主题筛选（6 大类 → 子类）与去重分页流。"""
+    """构建按集管理系列单集状态筛选（已收录/待审核/全部/已排除）、二级主题筛选与去重分页流。"""
     all_items: list[EpisodeItem] = []
     years: set[int] = set()
+    status_counts = {INCLUDED: 0, PENDING: 0, EXCLUDED: 0, ALL_STATUS: 0}
     for se in title.seasons:
         for ep in se.episodes:
             if ep.air_date:
                 years.add(ep.air_date.year)
             elif se.air_date:
                 years.add(se.air_date.year)
+            ep_st = ep.tracking_status or PENDING
+            if ep_st in status_counts:
+                status_counts[ep_st] += 1
+            else:
+                status_counts[PENDING] += 1
+            status_counts[ALL_STATUS] += 1
             ep_themes = sorted((et.theme for et in ep.themes), key=lambda th: th.sort)
             confirmed = any(et.confirmed for et in ep.themes)
             all_items.append(EpisodeItem(ep, se, ep_themes, confirmed))
+
+    if ep_status in EP_STATUS_ZH:
+        eff_ep_status = ep_status
+    else:
+        eff_ep_status = INCLUDED if status_counts[INCLUDED] > 0 else PENDING
 
     # 最新播出在前
     all_items.sort(
@@ -951,10 +945,13 @@ def episode_theme_context(
         reverse=True,
     )
 
-    # 先应用年份、片源状态、关键词筛选，再统计各主题计数
+    # 先应用单集收录状态、年份、片源状态、关键词筛选，再统计各主题计数
     q_low = ep_q.strip().lower()
     base_items: list[EpisodeItem] = []
     for item in all_items:
+        ep_st = item.episode.tracking_status or PENDING
+        if eff_ep_status != ALL_STATUS and ep_st != eff_ep_status:
+            continue
         yr = (
             item.episode.air_date.year
             if item.episode.air_date
@@ -1076,6 +1073,8 @@ def episode_theme_context(
         "ep_total_filtered": len(base_items),
         "ep_total_all": len(all_items),
         "ep_years": sorted(years, reverse=True),
+        "ep_status": eff_ep_status,
+        "ep_status_counts": status_counts,
         "ep_theme": ep_theme,
         "ep_year": ep_year,
         "ep_lib": ep_lib,
@@ -1083,9 +1082,98 @@ def episode_theme_context(
     }
 
 
-def evergreen_hub(s: Session) -> list[dict]:
-    """长青栏目专页数据：仅列按单集跟踪（per_episode=True）的启用长青栏目。"""
-    out = []
+def theme_matched_episodes(
+    s: Session,
+    f: Filters,
+    eff_tab: str,
+    *,
+    to_download: bool = False,
+    limit: int = 30,
+) -> tuple[list[Episode], int]:
+    """在 /titles 或 /to-download 按主题浏览电视纪录片时，顺带聚合匹配该主题的按集精选单集。"""
+    if not f.theme or eff_tab == "youtube" or f.kind == "film":
+        return [], 0
+    sub_ep = (
+        select(EpisodeTheme.episode_id)
+        .join(Theme, EpisodeTheme.theme_id == Theme.id)
+        .where(or_(Theme.key == f.theme, Theme.key.like(f.theme + ".%")))
+    )
+    q = (
+        select(Episode)
+        .join(Season, Episode.season_id == Season.id)
+        .join(Title, Season.title_id == Title.id)
+        .join(SeriesWatch, Title.series_watch_id == SeriesWatch.id)
+        .options(
+            selectinload(Episode.themes).selectinload(EpisodeTheme.theme),
+            selectinload(Episode.season)
+            .selectinload(Season.title)
+            .options(selectinload(Title.brand), selectinload(Title.series_watch)),
+        )
+        .where(
+            SeriesWatch.per_episode.is_(True),
+            Title.tracking_status == INCLUDED,
+            Episode.id.in_(sub_ep),
+        )
+    )
+    if f.brand == "none":
+        q = q.where(Title.brand_id.is_(None))
+    elif f.brand:
+        q = q.join(Brand, Title.brand_id == Brand.id).where(Brand.code == f.brand)
+
+    if to_download:
+        q = q.where(Episode.tracking_status == INCLUDED, Episode.library_status != HAVE)
+        if f.library == "planned":
+            q = q.where(Episode.library_status == PLANNED)
+        elif f.library == "missing":
+            q = q.where(or_(Episode.library_status == MISSING, Episode.library_status.is_(None)))
+    else:
+        if f.status == INCLUDED:
+            q = q.where(Episode.tracking_status == INCLUDED)
+        elif f.status == PENDING:
+            q = q.where(or_(Episode.tracking_status == PENDING, Episode.tracking_status.is_(None)))
+        elif f.status == EXCLUDED:
+            q = q.where(Episode.tracking_status == EXCLUDED)
+        if f.library == "have":
+            q = q.where(Episode.library_status == HAVE)
+        elif f.library == "planned":
+            q = q.where(Episode.library_status == PLANNED)
+        elif f.library == "missing":
+            q = q.where(or_(Episode.library_status == MISSING, Episode.library_status.is_(None)))
+
+    if f.q:
+        like = f"%{f.q.strip()}%"
+        q = q.where(
+            or_(
+                Episode.name_en.ilike(like),
+                Episode.name_zh.like(like),
+                Episode.overview.ilike(like),
+                Episode.overview_zh.like(like),
+            )
+        )
+
+    eps = list(s.scalars(q.order_by(Episode.air_date.desc().nullslast(), Episode.id.desc())))
+    if f.year_from or f.year_to:
+        filtered: list[Episode] = []
+        for ep in eps:
+            yr = (
+                ep.air_date.year
+                if ep.air_date
+                else (ep.season.air_date.year if ep.season and ep.season.air_date else None)
+            )
+            if yr is None:
+                continue
+            if f.year_from and yr < f.year_from:
+                continue
+            if f.year_to and yr > f.year_to:
+                continue
+            filtered.append(ep)
+        eps = filtered
+    return eps[:limit], len(eps)
+
+
+def per_episode_pending_overview(s: Session) -> list[dict]:
+    """审核页辅助：汇总各按集精选系列的待挑选单集数（不混入作品待审主队列）。"""
+    out: list[dict] = []
     watches = list(
         s.scalars(
             select(SeriesWatch)
@@ -1093,46 +1181,36 @@ def evergreen_hub(s: Session) -> list[dict]:
             .order_by(SeriesWatch.id)
         )
     )
-    all_th = all_themes(s)
     for sw in watches:
         title = s.scalar(
             select(Title)
-            .options(
-                selectinload(Title.brand),
-                selectinload(Title.series_watch),
-                selectinload(Title.seasons)
-                .selectinload(Season.episodes)
-                .selectinload(Episode.themes)
-                .selectinload(EpisodeTheme.theme),
-            )
+            .options(selectinload(Title.brand), selectinload(Title.series_watch))
             .where(Title.series_watch_id == sw.id)
         )
         if title is None:
-            out.append(
-                {
-                    "series": sw,
-                    "title": None,
-                    "lib": None,
-                    "seasons": 0,
-                    "episodes": 0,
-                    "year_span": "—",
-                    "top_themes": [],
-                }
-            )
             continue
-        lib = library_summaries(s, [title])[title.id]
-        ep_ctx = episode_theme_context(title, all_themes_list=all_th)
-        out.append(
-            {
-                "series": sw,
-                "title": title,
-                "lib": lib,
-                "seasons": len(title.seasons),
-                "episodes": ep_ctx["ep_total_all"],
-                "year_span": _year_span(title),
-                "top_themes": ep_ctx["ep_theme_chips"][:6],
-            }
-        )
+        row = s.execute(
+            select(
+                func.sum(
+                    case(
+                        (
+                            (Episode.tracking_status == PENDING)
+                            | Episode.tracking_status.is_(None),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                func.sum(case((Episode.tracking_status == INCLUDED, 1), else_=0)),
+            )
+            .select_from(Episode)
+            .join(Season, Episode.season_id == Season.id)
+            .where(Season.title_id == title.id)
+        ).first()
+        n_pend = int((row[0] if row else 0) or 0)
+        n_inc = int((row[1] if row else 0) or 0)
+        if n_pend > 0:
+            out.append({"title": title, "pending": n_pend, "included": n_inc})
     return out
 
 
@@ -1162,23 +1240,13 @@ def counts(s: Session) -> dict[str, int]:
 
 
 def source_overview(s: Session) -> dict:
-    """首页快捷浏览入口：各启用品牌、重点长青栏目、长片/跨品牌与 YouTube 频道的实时计数。"""
-    per_ep_watch_ids = list(
-        s.scalars(select(SeriesWatch.id).where(SeriesWatch.per_episode.is_(True)))
-    )
-    not_per_ep = (
-        or_(Title.series_watch_id.is_(None), Title.series_watch_id.not_in(per_ep_watch_ids))
-        if per_ep_watch_ids
-        else True
-    )
-
+    """首页快捷浏览入口：各启用品牌（含同品牌按集系列）、长片/跨品牌与 YouTube 频道的实时计数。"""
     brands_out = []
     for b in all_brands(s):
         n_inc = int(
             s.scalar(
                 select(func.count(Title.id)).where(
                     Title.brand_id == b.id,
-                    not_per_ep,
                     Title.tracking_status == INCLUDED,
                 )
             )
@@ -1188,7 +1256,6 @@ def source_overview(s: Session) -> dict:
             s.scalar(
                 select(func.count(Title.id)).where(
                     Title.brand_id == b.id,
-                    not_per_ep,
                     Title.tracking_status == PENDING,
                 )
             )
@@ -1210,31 +1277,11 @@ def source_overview(s: Session) -> dict:
             select(func.count(Title.id)).where(
                 Title.kind == "series",
                 Title.brand_id.is_(None),
-                Title.series_watch_id.is_(None),
                 Title.tracking_status == INCLUDED,
             )
         )
         or 0
     )
-
-    series_out = []
-    for sw in s.scalars(
-        select(SeriesWatch)
-        .where(SeriesWatch.enabled.is_(True), SeriesWatch.per_episode.is_(True))
-        .order_by(SeriesWatch.id)
-    ):
-        title = s.scalar(select(Title).where(Title.series_watch_id == sw.id))
-        ep_count = 0
-        if title:
-            ep_count = int(
-                s.scalar(
-                    select(func.count(Episode.id))
-                    .join(Season, Episode.season_id == Season.id)
-                    .where(Season.title_id == title.id)
-                )
-                or 0
-            )
-        series_out.append({"series": sw, "title": title, "episodes": ep_count})
 
     channels_out = []
     for ch in all_channels(s):
@@ -1259,7 +1306,6 @@ def source_overview(s: Session) -> dict:
     return {
         "brands": brands_out,
         "other_tv": {"films": films_included, "cross_brand": cross_brand_included},
-        "series": series_out,
         "channels": channels_out,
     }
 

@@ -27,8 +27,11 @@ from documentary.pipeline.states import (
     EXCLUDED,
     HAVE,
     INCLUDED,
+    MISSING,
     PENDING,
+    PLANNED,
     TRACKING_ZH,
+    set_episode_tracking,
     set_library,
     set_tracking,
 )
@@ -217,6 +220,7 @@ def bind_jellyfin_item(
         item.entity_id = target_ep.id
         _upsert_jellyfin_ref(s, item.jellyfin_id, "episode", target_ep.id, MANUAL)
         if title.per_episode:
+            set_episode_tracking(s, target_ep, INCLUDED, reason=reason, actor=MANUAL)
             set_library(s, target_ep, HAVE, actor=MANUAL, reason=reason)
         elif target_se is not None:
             set_library(s, target_se, HAVE, actor=MANUAL, reason=reason)
@@ -266,6 +270,7 @@ def bind_jellyfin_item(
                         ch.match_method = "parent"
                         _upsert_jellyfin_ref(s, ch.jellyfin_id, "episode", ep.id, "id")
                         if title.per_episode:
+                            set_episode_tracking(s, ep, INCLUDED, reason=reason, actor=MANUAL)
                             set_library(s, ep, HAVE, actor=MANUAL, reason=reason)
                         else:
                             set_library(s, se, HAVE, actor=MANUAL, reason=reason)
@@ -317,12 +322,55 @@ def unbind_jellyfin_item(s: Session, item: JellyfinItem) -> None:
     s.flush()
 
 
+def include_episode(s: Session, episode: Episode, *, reason: str | None = None) -> None:
+    set_episode_tracking(
+        s, episode, INCLUDED, reason=(reason or "").strip() or "单集收录", actor=MANUAL
+    )
+
+
+def exclude_episode(s: Session, episode: Episode, *, reason: str | None = None) -> None:
+    set_episode_tracking(
+        s, episode, EXCLUDED, reason=(reason or "").strip() or "单集排除", actor=MANUAL
+    )
+    if episode.library_status == PLANNED:
+        set_library(s, episode, MISSING, actor=MANUAL, reason="排除单集同步清除计划中")
+
+
+def change_episode_tracking(
+    s: Session, episode: Episode, new: str, *, reason: str | None = None
+) -> None:
+    if new == INCLUDED:
+        include_episode(s, episode, reason=reason)
+    elif new == EXCLUDED:
+        exclude_episode(s, episode, reason=reason)
+    elif new == PENDING:
+        set_episode_tracking(
+            s, episode, PENDING, reason=(reason or "").strip() or "退回待审核", actor=MANUAL
+        )
+    else:
+        raise ValueError(f"单集跟踪状态只能是 pending / included / excluded：{new}")
+
+
+def batch_episode_tracking(
+    s: Session, episodes: list[Episode], new: str, *, reason: str | None = None
+) -> None:
+    for ep in episodes:
+        change_episode_tracking(s, ep, new, reason=reason)
+
+
 def mark(s: Session, obj, status: str) -> None:
+    if isinstance(obj, Episode) and status in (PLANNED, HAVE):
+        se = obj.season
+        if se and se.title and se.title.per_episode and obj.tracking_status != INCLUDED:
+            set_episode_tracking(s, obj, INCLUDED, reason="标记片源自动收录", actor=MANUAL)
     set_library(s, obj, status, actor=MANUAL)
 
 
 def mark_season_episodes(s: Session, season: Season, status: str) -> None:
+    per_ep = bool(season.title and season.title.per_episode)
     for ep in season.episodes:
+        if per_ep and status in (PLANNED, HAVE) and ep.tracking_status != INCLUDED:
+            set_episode_tracking(s, ep, INCLUDED, reason="整季标记自动收录", actor=MANUAL)
         set_library(s, ep, status, actor=MANUAL, reason="整季标记")
 
 
@@ -349,17 +397,23 @@ def mark_episodes_batch(
     s: Session, episodes: list[Episode], status: str, *, reason: str = "按主题批量标记"
 ) -> None:
     for ep in episodes:
+        if status in (PLANNED, HAVE) and ep.tracking_status != INCLUDED:
+            se = ep.season
+            if se and se.title and se.title.per_episode:
+                set_episode_tracking(s, ep, INCLUDED, reason=f"{reason}自动收录", actor=MANUAL)
         set_library(s, ep, status, actor=MANUAL, reason=reason)
 
 
 def mark_title(s: Session, title: Title, status: str) -> None:
-    """整部标记：系列的每一季（长青栏目的每一集），长片和视频就是它本身。"""
+    """整部标记：系列的每一季（按集系列的每一集），长片和视频就是它本身。"""
     if title.kind != "series":
         set_library(s, title, status, actor=MANUAL)
         return
     for se in title.seasons:
         if title.per_episode:
             for ep in se.episodes:
+                if status in (PLANNED, HAVE) and ep.tracking_status != INCLUDED:
+                    set_episode_tracking(s, ep, INCLUDED, reason="整部标记自动收录", actor=MANUAL)
                 set_library(s, ep, status, actor=MANUAL, reason="整部标记")
         else:
             set_library(s, se, status, actor=MANUAL, reason="整部标记")

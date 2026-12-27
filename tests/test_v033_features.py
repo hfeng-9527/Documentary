@@ -426,11 +426,9 @@ def test_ux_polish_scoped_review_search_episodes_drawer_trigger_and_matched_grou
 
         client = TestClient(create_app(jf_s))
 
-        # 1. 长青专页只列 per_episode=True 栏目（不含 Megastructures 等按季系列）
-        r_eg = client.get("/evergreen")
-        assert r_eg.status_code == 200
-        assert "新星" in r_eg.text and "空中浩劫" in r_eg.text
-        assert "伟大工程巡礼" not in r_eg.text
+        # 1. /evergreen 重定向至统一电视纪录片列表（v0.3.4 取消独立长青分类）
+        r_eg = client.get("/evergreen", follow_redirects=False)
+        assert r_eg.status_code == 302 and r_eg.headers["location"] == "/titles?tab=tv"
 
         # 2. 长片与跨品牌入口、标题及首页已收录跳转
         r_idx = client.get("/")
@@ -440,12 +438,16 @@ def test_ux_polish_scoped_review_search_episodes_drawer_trigger_and_matched_grou
         r_film = client.get("/titles", params={"tab": "tv", "kind": "film"})
         assert "纪录长片" in r_film.text and "阿波罗11号" in r_film.text
         r_cross = client.get("/titles", params={"tab": "tv", "brand": "none"})
-        assert "跨品牌纪录剧集" in r_cross.text and "我们星球上的生命" in r_cross.text
+        assert (
+            "跨品牌纪录剧集" in r_cross.text
+            and "我们星球上的生命" in r_cross.text
+            and "新星" in r_cross.text
+        )
 
-        # 3. 待下载“排除长青”快捷筛选 + 复制搜片词按钮
-        r_compact = client.get("/to-download", params={"compact": "1"})
-        assert r_compact.status_code == 200
-        assert "新星" not in r_compact.text and "复制搜片词" in r_compact.text
+        # 3. 待下载天然排除未收录单集的按集系列（无需排除长青补丁），且保留复制搜片词按钮
+        r_dl = client.get("/to-download")
+        assert r_dl.status_code == 200
+        assert "新星" not in r_dl.text and "复制搜片词" in r_dl.text
 
         # 4. 年份筛选对多季系列匹配其活跃季年份（NOVA 1974 年开播但有 2025 季）
         r_yr = client.get("/titles", params={"tab": "tv", "year_from": "2024", "year_to": "2026"})

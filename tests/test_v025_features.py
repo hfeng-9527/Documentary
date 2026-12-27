@@ -347,10 +347,9 @@ def test_v025_channels_evergreen_hub_dedup_drawer_and_in_context_review(tmdb_set
         assert r_yt.status_code == 200
         assert "Why Quantum Mechanics" in r_yt.text and "新星" not in r_yt.text
 
-        # 2. 长青栏目专页
-        r_eg = client.get("/evergreen")
-        assert r_eg.status_code == 200
-        assert "新星" in r_eg.text and "地平线" in r_eg.text and "按内容主题逛分集" in r_eg.text
+        # 2. 历史 /evergreen 入口重定向至统一纪录片列表（v0.3.4 取消独立长青分类）
+        r_eg = client.get("/evergreen", follow_redirects=False)
+        assert r_eg.status_code == 302 and r_eg.headers["location"] == "/titles?tab=tv"
 
         # 3. 排序修正：status=all 时 upcoming 待播空壳不霸占首屏
         r_all = client.get("/titles", params={"status": "all"})

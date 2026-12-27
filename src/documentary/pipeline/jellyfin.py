@@ -40,7 +40,14 @@ from documentary.core.models import (
 )
 from documentary.core.raw import RawStore
 from documentary.pipeline.prescreen import screen
-from documentary.pipeline.states import HAVE, INCLUDED, MISSING, set_library, set_tracking
+from documentary.pipeline.states import (
+    HAVE,
+    INCLUDED,
+    MISSING,
+    set_episode_tracking,
+    set_library,
+    set_tracking,
+)
 from documentary.sources.jellyfin import (
     Jellyfin,
     JellyfinMediaItem,
@@ -80,6 +87,7 @@ class JellyfinSyncResult:
     matched_episodes: int = 0
     manual_reused: int = 0
     promoted_included: int = 0
+    promoted_episodes: int = 0
     library_marked_have: int = 0
     library_reverted_missing: int = 0
     partial_seasons: int = 0
@@ -109,6 +117,7 @@ class JellyfinSyncResult:
             "matched_episodes": self.matched_episodes,
             "manual_reused": self.manual_reused,
             "promoted_included": self.promoted_included,
+            "promoted_episodes": self.promoted_episodes,
             "library_marked_have": self.library_marked_have,
             "library_reverted_missing": self.library_reverted_missing,
             "partial_seasons": self.partial_seasons,
@@ -974,6 +983,21 @@ def _reconcile(
 
     for eid in sorted(have_episode_ids):
         ep = episodes_by_id[eid]
+        se = seasons_by_id[ep.season_id]
+        t = titles_by_id[se.title_id]
+        if (
+            t.per_episode
+            and ep.tracking_status != INCLUDED
+            and set_episode_tracking(
+                s,
+                ep,
+                INCLUDED,
+                reason="Jellyfin 已入库自动收录",
+                actor=JELLYFIN_ACTOR,
+                run_id=run_id,
+            )
+        ):
+            result.promoted_episodes += 1
         if set_library(
             s, ep, HAVE, actor=JELLYFIN_ACTOR, reason="Jellyfin 同步匹配", run_id=run_id
         ):

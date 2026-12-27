@@ -1,4 +1,4 @@
-{% from "_macros.html" import en_subtitle, episode_still, lib_buttons, season_poster %}
+{% from "_macros.html" import en_subtitle, episode_still, lib_buttons, season_poster, tracking_badge %}
 <section class="card" id="library">
   <div class="section-head">
     <h2>
@@ -213,20 +213,29 @@
     {% endif %}
 
   {% elif view != "season" %}
-    {# —— 形态 4A：长青栏目主视图（二级主题芯片：先 6 大类，选中再展细分 + 去重分页 16:9 剧照单集流） —— #}
+    {# —— 形态 4A：按集管理系列主视图（单集收录状态条 + 二级主题芯片 + 去重分页 16:9 剧照单集流） —— #}
     <div class="ep-rail">
+      <div class="rail-row">
+        <span class="rail-lab">状态</span>
+        {% for st_key, st_label in EP_STATUS_ZH.items() %}
+          <a class="chip {% if ep_status == st_key %}on{% endif %}"
+             href="/title/{{ t.id }}?view=theme&ep_status={{ st_key }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ st_key }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             hx-target="#library" hx-swap="outerHTML">{{ st_label }} <span class="chip-num">{{ ep_status_counts.get(st_key, 0) }}</span></a>
+        {% endfor %}
+      </div>
       <div class="rail-row">
         <span class="rail-lab">题材</span>
         <a class="chip {% if not ep_theme %}on{% endif %}"
-           href="/title/{{ t.id }}?view=theme{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
-           hx-get="/title/{{ t.id }}/library-panel?view=theme{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+           href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+           hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ ep_status }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
            hx-target="#library" hx-swap="outerHTML">全部最新 <span class="chip-num">{{ ep_total_filtered }}</span></a>
         {% for pkey, pname, pcnt in ep_top_chips %}
           {% set is_p_on = (ep_theme == pkey) or (ep_active_parent == pkey) %}
           {% set next_t = '' if ep_theme == pkey else pkey %}
           <a class="chip {% if is_p_on %}on{% endif %}"
-             href="/title/{{ t.id }}?view=theme&ep_theme={{ next_t }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
-             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_theme={{ next_t }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}&ep_theme={{ next_t }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ ep_status }}&ep_theme={{ next_t }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
              hx-target="#library" hx-swap="outerHTML">{{ pname }} <span class="chip-num">{{ pcnt }}</span></a>
         {% endfor %}
       </div>
@@ -234,19 +243,20 @@
       <div class="rail-row rail-sub">
         <span class="rail-lab">细分</span>
         <a class="chip {% if ep_theme == ep_active_parent %}on{% endif %}"
-           href="/title/{{ t.id }}?view=theme&ep_theme={{ ep_active_parent }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
-           hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_theme={{ ep_active_parent }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+           href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}&ep_theme={{ ep_active_parent }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+           hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ ep_status }}&ep_theme={{ ep_active_parent }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
            hx-target="#library" hx-swap="outerHTML">本类全部</a>
         {% for skey, sname, scnt in ep_sub_chips %}
           <a class="chip {% if ep_theme == skey %}on{% endif %}"
-             href="/title/{{ t.id }}?view=theme&ep_theme={{ ep_active_parent if ep_theme == skey else skey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
-             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_theme={{ ep_active_parent if ep_theme == skey else skey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}&ep_theme={{ ep_active_parent if ep_theme == skey else skey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ ep_status }}&ep_theme={{ ep_active_parent if ep_theme == skey else skey }}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
              hx-target="#library" hx-swap="outerHTML">{{ sname }} <span class="chip-num">{{ scnt }}</span></a>
         {% endfor %}
       </div>
       {% endif %}
       <form class="rail-row rail-controls" method="get" action="/title/{{ t.id }}">
         <input type="hidden" name="view" value="theme">
+        <input type="hidden" name="ep_status" value="{{ ep_status }}">
         {% if ep_theme %}<input type="hidden" name="ep_theme" value="{{ ep_theme }}">{% endif %}
         <span class="rail-lab">筛选</span>
         <select name="ep_year" aria-label="起始年份" onchange="this.form.submit()">
@@ -255,16 +265,18 @@
             <option value="{{ yr }}" {% if ep_year == yr %}selected{% endif %}>{{ yr }} 年起</option>
           {% endfor %}
         </select>
+        {% if ep_status in ("included", "all") %}
         <select name="ep_lib" aria-label="片源状态" onchange="this.form.submit()">
           <option value="">片源：全部</option>
           {% for lk, lv in LIBRARY_ZH.items() %}
             <option value="{{ lk }}" {% if ep_lib == lk %}selected{% endif %}>{{ lv }}</option>
           {% endfor %}
         </select>
+        {% endif %}
         <input type="search" name="ep_q" class="rail-q" placeholder="搜单集名或简介" value="{{ ep_q }}" aria-label="搜单集">
         <button type="submit">应用</button>
         {% if ep_theme or ep_year or ep_lib or ep_q %}
-          <a class="chip chip-reset" href="/title/{{ t.id }}?view=theme">重置</a>
+          <a class="chip chip-reset" href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}">重置</a>
         {% endif %}
         <span class="rail-count">共 <b>{{ ep_items_total }}</b> 集{% if ep_pages > 1 %}（第 {{ ep_page }}/{{ ep_pages }} 页）{% endif %}</span>
       </form>
@@ -278,18 +290,34 @@
         {% if ep_active_group.have %}<span class="libsum l-have">已入库 {{ ep_active_group.have }}</span>{% endif %}
         {% if ep_active_group.planned %}<span class="libsum l-planned">计划中 {{ ep_active_group.planned }}</span>{% endif %}
       </div>
-      {{ lib_buttons("/library/title/" ~ t.id ~ "/theme-episodes", None, "#library", "本主题批量标",
-                     "把“" ~ ep_active_group.name ~ "”当前筛选下的 " ~ ep_active_group.total ~ " 集全部改成这个状态？",
-                     extra={"group_key": ep_active_group.key, "ep_theme": ep_theme or "", "ep_year": ep_year or "", "ep_lib": ep_lib or "", "ep_q": ep_q or "", "ep_page": ep_page}) }}
+      {% if ep_status == "pending" %}
+        <form class="quick-act-form" method="post" action="/title/{{ t.id }}/episode-tracking-batch"
+              hx-post="/title/{{ t.id }}/episode-tracking-batch" hx-target="#library" hx-swap="outerHTML"
+              onsubmit="return confirm('确认对“{{ ep_active_group.name }}”当前筛选下的 {{ ep_active_group.total }} 集执行批量操作？')">
+          <input type="hidden" name="group_key" value="{{ ep_active_group.key }}">
+          <input type="hidden" name="ep_status" value="{{ ep_status }}">
+          <input type="hidden" name="ep_theme" value="{{ ep_theme or '' }}">
+          <input type="hidden" name="ep_year" value="{{ ep_year or '' }}">
+          <input type="hidden" name="ep_lib" value="{{ ep_lib or '' }}">
+          <input type="hidden" name="ep_q" value="{{ ep_q or '' }}">
+          <input type="hidden" name="ep_page" value="{{ ep_page }}">
+          <button type="submit" name="action" value="include" class="ok btn-sm">本主题全部收录（{{ ep_active_group.total }}）</button>
+          <button type="submit" name="action" value="exclude" class="bad btn-sm">本主题全部排除（{{ ep_active_group.total }}）</button>
+        </form>
+      {% elif ep_status == "included" %}
+        {{ lib_buttons("/library/title/" ~ t.id ~ "/theme-episodes", None, "#library", "本主题批量标",
+                       "把“" ~ ep_active_group.name ~ "”当前筛选下的 " ~ ep_active_group.total ~ " 集全部改成这个状态？",
+                       extra={"group_key": ep_active_group.key, "ep_status": ep_status, "ep_theme": ep_theme or "", "ep_year": ep_year or "", "ep_lib": ep_lib or "", "ep_q": ep_q or "", "ep_page": ep_page}) }}
+      {% endif %}
     </div>
     {% endif %}
 
     {% if not ep_items %}
-      <p class="empty">没有符合条件的单集。</p>
+      <p class="empty">当前「{{ EP_STATUS_ZH.get(ep_status, ep_status) }}」下没有符合条件的单集，可切换到「待审核」挑选单集或放宽筛选。</p>
     {% else %}
-      {% set ep_ctx = {"view": "theme", "ep_theme": ep_theme or "", "ep_year": ep_year or "", "ep_lib": ep_lib or "", "ep_q": ep_q or "", "ep_page": ep_page} %}
+      {% set ep_ctx = {"view": "theme", "ep_status": ep_status, "ep_theme": ep_theme or "", "ep_year": ep_year or "", "ep_lib": ep_lib or "", "ep_q": ep_q or "", "ep_page": ep_page} %}
       <div class="ep-cards">
-      {% for item in ep_items %}{% set ep = item.episode %}{% set se = item.season %}
+      {% for item in ep_items %}{% set ep = item.episode %}{% set se = item.season %}{% set ep_st = ep.tracking_status or 'pending' %}
         <article class="ep-card">
           <a class="ep-still-link" href="/episode/{{ ep.id }}"
              hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
@@ -304,6 +332,7 @@
                   {{ ep.display_name }}
                 </a>
                 {{ en_subtitle(ep.name_zh, ep.name_en) }}
+                {% if ep_status in ("all", "excluded") %}{{ tracking_badge(ep_st) }}{% endif %}
                 {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">
@@ -319,6 +348,7 @@
                   <summary>改分类{% if item.confirmed %} ✓{% endif %}</summary>
                   <form method="post" action="/episode/{{ ep.id }}/themes" hx-post="/episode/{{ ep.id }}/themes" hx-target="#library" hx-swap="outerHTML">
                     <input type="hidden" name="view" value="theme">
+                    <input type="hidden" name="ep_status" value="{{ ep_status }}">
                     <input type="hidden" name="ep_theme" value="{{ ep_theme or '' }}">
                     <input type="hidden" name="ep_year" value="{{ ep_year or '' }}">
                     <input type="hidden" name="ep_lib" value="{{ ep_lib or '' }}">
@@ -334,7 +364,33 @@
                   </form>
                 </details>
               </div>
-              <div class="ep-mark">{{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library", extra=ep_ctx) }}</div>
+              <div class="ep-mark">
+                {% if ep_st == "pending" %}
+                  <form class="quick-act-form" method="post" action="/episode/{{ ep.id }}/tracking"
+                        hx-post="/episode/{{ ep.id }}/tracking" hx-target="#library" hx-swap="outerHTML">
+                    {% for ek, ev in ep_ctx.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}
+                    <button type="submit" name="action" value="include" class="ok btn-sm">✓ 收录</button>
+                    <button type="submit" name="action" value="exclude" class="bad btn-sm">✗ 排除</button>
+                  </form>
+                {% elif ep_st == "included" %}
+                  <div class="ep-mark-group">
+                    {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library", extra=ep_ctx) }}
+                    <form class="quick-act-form" method="post" action="/episode/{{ ep.id }}/tracking"
+                          hx-post="/episode/{{ ep.id }}/tracking" hx-target="#library" hx-swap="outerHTML">
+                      {% for ek, ev in ep_ctx.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}
+                      <button type="submit" name="action" value="pending" class="btn-sm btn-ghost" title="退回待审核">退回</button>
+                      <button type="submit" name="action" value="exclude" class="bad btn-sm" title="排除本集">排除</button>
+                    </form>
+                  </div>
+                {% else %}
+                  <form class="quick-act-form" method="post" action="/episode/{{ ep.id }}/tracking"
+                        hx-post="/episode/{{ ep.id }}/tracking" hx-target="#library" hx-swap="outerHTML">
+                    {% for ek, ev in ep_ctx.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}
+                    <button type="submit" name="action" value="include" class="ok btn-sm">改为收录</button>
+                    <button type="submit" name="action" value="pending" class="btn-sm btn-ghost">退回待审</button>
+                  </form>
+                {% endif %}
+              </div>
             </div>
           </div>
         </article>
@@ -344,14 +400,14 @@
       {% if ep_pages > 1 %}
       <nav class="pager">
         {% if ep_page > 1 %}
-          <a href="/title/{{ t.id }}?view=theme&ep_page={{ ep_page - 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}#library"
-             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_page={{ ep_page - 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+          <a href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}&ep_page={{ ep_page - 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}#library"
+             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ ep_status }}&ep_page={{ ep_page - 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
              hx-target="#library" hx-swap="outerHTML">上一页</a>
         {% endif %}
         <span class="muted">第 {{ ep_page }} / {{ ep_pages }} 页</span>
         {% if ep_page < ep_pages %}
-          <a href="/title/{{ t.id }}?view=theme&ep_page={{ ep_page + 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}#library"
-             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_page={{ ep_page + 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
+          <a href="/title/{{ t.id }}?view=theme&ep_status={{ ep_status }}&ep_page={{ ep_page + 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}#library"
+             hx-get="/title/{{ t.id }}/library-panel?view=theme&ep_status={{ ep_status }}&ep_page={{ ep_page + 1 }}{% if ep_theme %}&ep_theme={{ ep_theme }}{% endif %}{% if ep_year %}&ep_year={{ ep_year }}{% endif %}{% if ep_lib %}&ep_lib={{ ep_lib }}{% endif %}{% if ep_q %}&ep_q={{ ep_q|urlencode }}{% endif %}"
              hx-target="#library" hx-swap="outerHTML">下一页</a>
         {% endif %}
       </nav>
@@ -359,7 +415,7 @@
     {% endif %}
 
   {% else %}
-    {# —— 形态 4B：长青栏目辅助视图（横向季海报选择器 + 每次只展示当前选中的 1 季图文单集） —— #}
+    {# —— 形态 4B：按集管理系列辅助视图（横向季海报选择器 + 选中季的单集收录与片源面板） —— #}
     <div class="season-strip" role="tablist" aria-label="按季切换">
       {% for x in seasons_ordered %}{% set se = x.season %}
         {% set is_on = active_season and active_season.season.id == se.id %}
@@ -371,8 +427,9 @@
           <div class="season-meta">
             <div class="season-title">第 {{ se.season_number }} 季</div>
             <div class="season-sub muted">{{ se.air_date.year if se.air_date else "—" }} · {{ x.total }} 集</div>
-            {% if x.have %}<span class="season-lib-dot l-have">已入库 {{ x.have }}/{{ x.total }}</span>
-            {% elif x.planned %}<span class="season-lib-dot l-planned">计划中 {{ x.planned }}</span>{% endif %}
+            {% if x.included %}
+              <span class="season-lib-dot {{ 'l-have' if x.have == x.included else 'l-planned' }}">已选 {{ x.included }}{% if x.have %} · 库 {{ x.have }}{% endif %}</span>
+            {% endif %}
           </div>
         </a>
       {% endfor %}
@@ -383,9 +440,10 @@
       <summary class="season-panel-head">
         <div>
           <strong>第 {{ se.season_number }} 季</strong>
-          <span class="muted">· {{ se.air_date.year if se.air_date else "" }} · {{ active_season.total }} 集</span>
+          <span class="muted">· {{ se.air_date.year if se.air_date else "" }} · 共 {{ active_season.total }} 集</span>
           <span class="libsum">
-            {% if active_season.have %}<span class="l-have">已入库 {{ active_season.have }}/{{ active_season.total }}</span>{% endif %}
+            {% if active_season.included %}<span class="l-have">已选 {{ active_season.included }} 集</span>{% endif %}
+            {% if active_season.have %} <span class="l-have">（已入库 {{ active_season.have }}）</span>{% endif %}
             {% if active_season.planned %} <span class="l-planned">计划中 {{ active_season.planned }}</span>{% endif %}
           </span>
         </div>
@@ -393,8 +451,9 @@
       <div class="season-active-bar">
         {{ lib_buttons("/library/season/" ~ se.id ~ "/episodes", None, "#library", "整季标记") }}
       </div>
+      {% set se_ctx = {"view": "season", "ep_status": ep_status} %}
       <div class="ep-cards">
-      {% for ep in se.episodes %}
+      {% for ep in se.episodes %}{% set ep_st = ep.tracking_status or 'pending' %}
         <article class="ep-card">
           <a class="ep-still-link" href="/episode/{{ ep.id }}"
              hx-get="/episode/{{ ep.id }}/drawer" hx-target="#drawer-body" hx-swap="innerHTML"
@@ -410,6 +469,7 @@
                   {{ ep.display_name }}
                 </a>
                 {{ en_subtitle(ep.name_zh, ep.name_en) }}
+                {{ tracking_badge(ep_st) }}
                 {% if jf_info and ep.id in jf_info.episode_hits %}<span class="tag t-included">Jellyfin</span>{% endif %}
               </div>
               <span class="muted ep-date">{{ ep.air_date or "" }}</span>
@@ -423,6 +483,7 @@
                   <summary>改分类</summary>
                   <form method="post" action="/episode/{{ ep.id }}/themes" hx-post="/episode/{{ ep.id }}/themes" hx-target="#library" hx-swap="outerHTML">
                     <input type="hidden" name="view" value="season">
+                    <input type="hidden" name="ep_status" value="{{ ep_status }}">
                     {% set emine = ep.themes|map(attribute="theme.key")|list %}
                     <div class="themegrid compact">
                     {% for th in ep_all_themes %}
@@ -433,7 +494,33 @@
                   </form>
                 </details>
               </div>
-              <div class="ep-mark">{{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library", extra={"view": "season"}) }}</div>
+              <div class="ep-mark">
+                {% if ep_st == "pending" %}
+                  <form class="quick-act-form" method="post" action="/episode/{{ ep.id }}/tracking"
+                        hx-post="/episode/{{ ep.id }}/tracking" hx-target="#library" hx-swap="outerHTML">
+                    {% for ek, ev in se_ctx.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}
+                    <button type="submit" name="action" value="include" class="ok btn-sm">✓ 收录</button>
+                    <button type="submit" name="action" value="exclude" class="bad btn-sm">✗ 排除</button>
+                  </form>
+                {% elif ep_st == "included" %}
+                  <div class="ep-mark-group">
+                    {{ lib_buttons("/library/episode/" ~ ep.id, ep.library_status, "#library", extra=se_ctx) }}
+                    <form class="quick-act-form" method="post" action="/episode/{{ ep.id }}/tracking"
+                          hx-post="/episode/{{ ep.id }}/tracking" hx-target="#library" hx-swap="outerHTML">
+                      {% for ek, ev in se_ctx.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}
+                      <button type="submit" name="action" value="pending" class="btn-sm btn-ghost">退回</button>
+                      <button type="submit" name="action" value="exclude" class="bad btn-sm">排除</button>
+                    </form>
+                  </div>
+                {% else %}
+                  <form class="quick-act-form" method="post" action="/episode/{{ ep.id }}/tracking"
+                        hx-post="/episode/{{ ep.id }}/tracking" hx-target="#library" hx-swap="outerHTML">
+                    {% for ek, ev in se_ctx.items() %}<input type="hidden" name="{{ ek }}" value="{{ ev }}">{% endfor %}
+                    <button type="submit" name="action" value="include" class="ok btn-sm">改为收录</button>
+                    <button type="submit" name="action" value="pending" class="btn-sm btn-ghost">退回待审</button>
+                  </form>
+                {% endif %}
+              </div>
             </div>
           </div>
         </article>
