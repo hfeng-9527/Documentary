@@ -326,13 +326,20 @@ def test_unified_nav_sources_theme_episodes_review_strip_and_css_fixes(tmdb_sett
         r_eg = client.get("/evergreen", follow_redirects=False)
         assert r_eg.status_code == 302 and r_eg.headers["location"] == "/titles?tab=tv"
 
-        # 2. 来源筛选条无「长青栏目」，Horizon 归 BBC，NOVA 归跨品牌，徽章不带「重点栏目」
+        # 2. 来源筛选条无「长青栏目」，含「按集精选」且无重复频道行/重复搜索框
         r_tv = client.get("/titles")
         assert "长青栏目" not in r_tv.text and "重点栏目" not in r_tv.text
+        assert "按集精选" in r_tv.text and "chip-all" in r_tv.text
+        assert "页内搜片名或简介" not in r_tv.text and "电视/长片" not in r_tv.text
         r_bbc = client.get("/titles", params={"tab": "tv", "brand": "UK-1"})
         assert "地平线" in r_bbc.text and "工厂大揭秘" in r_bbc.text
+        assert "筛选 · 1 ▼" in r_bbc.text
         r_cross = client.get("/titles", params={"tab": "tv", "brand": "none"})
         assert "新星" in r_cross.text and "制造的原理" in r_cross.text
+        r_pe = client.get("/titles", params={"tab": "tv", "per_episode": "1"})
+        assert r_pe.status_code == 200
+        assert "按集精选系列" in r_pe.text and "新星" in r_pe.text and "地平线" in r_pe.text
+        assert "伟大工程巡礼" not in r_pe.text
 
         # 3. /titles 按主题筛选时顺带聚合匹配的按集系列单集，并支持卡片内快捷收录
         from documentary.pipeline.actions import set_episode_themes
@@ -367,9 +374,10 @@ def test_unified_nav_sources_theme_episodes_review_strip_and_css_fixes(tmdb_sett
         assert r_rev.status_code == 200
         assert "按集精选待挑选" in r_rev.text and "ep_status=pending" in r_rev.text
 
-        # 5. CSS 修复验证：.chip.rail-mobile-toggle 优先级与 4 列 Bento / 2 列来源区
+        # 5. CSS 修复验证：.chip.rail-mobile-toggle 优先级、中性全选样式与 4 列 Bento / 2 列来源区
         r_css = client.get("/static/style.css")
         assert ".chip.rail-mobile-toggle { display: none;" in r_css.text
+        assert ".chip.chip-all.on {" in r_css.text
         assert (
             ".stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));"
             in r_css.text

@@ -1,74 +1,116 @@
 {% extends "base.html" %}
 {% from "_macros.html" import copy_btn, en_subtitle, episode_still, poster, rating, source_badge, theme_tags, tracking_badge %}
-{% block title %}{% if to_download %}待下载{% elif f.kind == "film" %}纪录长片{% elif eff_tab == "youtube" %}YouTube 科普{% elif eff_tab == "tv" %}纪录片{% else %}全部作品{% endif %} · 纪录片跟踪{% endblock %}
+{% block title %}{% if to_download %}待下载{% elif f.per_episode %}按集精选{% elif f.kind == "film" %}纪录长片{% elif eff_tab == "youtube" %}YouTube 科普{% elif eff_tab == "tv" %}纪录片{% else %}全部作品{% endif %} · 纪录片跟踪{% endblock %}
 
 {% block rail %}
-<div class="rail{% if f.has_active_filters %} rail-mobile-open{% endif %}">
+{% set adv_cnt = f.active_advanced_filter_count %}
+<div class="rail">
   <div class="wrap rail-in">
     <div class="rail-row rail-primary-row">
-      <span class="rail-lab">频道</span>
-      {% if to_download %}
-        <a class="chip {% if eff_tab == 'all' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='all', brand='', channel='', kind='', page=1) }}">全部待下载</a>
-        <a class="chip {% if eff_tab == 'tv' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='tv', channel='', kind='', page=1) }}">电视/长片</a>
-        <a class="chip {% if eff_tab == 'youtube' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='youtube', brand='', kind='', page=1) }}"><span class="dot dot-yt"></span>YouTube</a>
-        {% if jf_unmatched_badge %}
-        <a class="chip chip-warn" href="/jellyfin/unmatched">Jellyfin 未匹配 {{ jf_unmatched_badge }} 条 →</a>
+      <div class="rail-chips">
+        {% if to_download %}
+          <a class="chip chip-all {% if eff_tab == 'all' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='all', brand='', channel='', kind='', per_episode=False, page=1) }}">全部待下载</a>
+          <a class="chip {% if eff_tab == 'tv' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='tv', channel='', kind='', page=1) }}">电视/长片</a>
+          <a class="chip {% if eff_tab == 'youtube' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='youtube', brand='', kind='', per_episode=False, page=1) }}"><span class="dot dot-yt"></span>YouTube</a>
+          <a class="chip {% if f.library == 'planned' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, library='' if f.library == 'planned' else 'planned', page=1) }}">只看计划中</a>
+          {% if jf_unmatched_badge %}
+          <a class="chip chip-warn" href="/jellyfin/unmatched">Jellyfin 未匹配 {{ jf_unmatched_badge }} 条 →</a>
+          {% endif %}
+        {% else %}
+          {% for k, v in TRACKING_FILTER_ZH.items() %}
+            {% set st_cnt = page.status_counts.get(k) %}
+            <a class="chip {% if f.status == k %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, status=k, page=1) }}">
+              {{ v }}{% if st_cnt is not none %}<span class="chip-num">{{ st_cnt }}</span>{% endif %}
+            </a>
+          {% endfor %}
+          {% if eff_tab == 'all' %}
+            <a class="chip chip-reset" href="{{ path }}?{{ f.query_string(tab='tv', channel='', page=1) }}" title="点击切回电视纪录片">全部形态 ×</a>
+          {% endif %}
         {% endif %}
-      {% else %}
-        <a class="chip {% if eff_tab == 'tv' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='tv', channel='', kind='', page=1) }}">电视/长片</a>
-        <a class="chip {% if eff_tab == 'youtube' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='youtube', brand='', kind='', page=1) }}"><span class="dot dot-yt"></span>YouTube</a>
-        <a class="chip {% if eff_tab == 'all' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab='all', brand='', channel='', kind='', page=1) }}">全部形态</a>
-        <span class="rail-sep" aria-hidden="true"></span>
-        {% for k, v in TRACKING_FILTER_ZH.items() if k != "watching" %}
-          {% set st_cnt = page.status_counts.get(k) %}
-          <a class="chip {% if f.status == k %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, status=k, page=1) }}">
-            {{ v }}{% if st_cnt is not none %}<span class="chip-num">{{ st_cnt }}</span>{% endif %}
-          </a>
-        {% endfor %}
-      {% endif %}
-      <button type="button" class="chip rail-mobile-toggle" onclick="toggleMobileRail(this)" aria-expanded="{{ 'true' if f.has_active_filters else 'false' }}">{{ "收起筛选 ▲" if f.has_active_filters else "展开筛选 ▼" }}</button>
+      </div>
+
+      <form class="rail-quick-form" method="get" action="{{ path }}">
+        <input type="hidden" name="tab" value="{{ eff_tab }}">
+        {% if not to_download %}<input type="hidden" name="status" value="{{ f.status }}">{% endif %}
+        {% if f.brand %}<input type="hidden" name="brand" value="{{ f.brand }}">{% endif %}
+        {% if f.channel %}<input type="hidden" name="channel" value="{{ f.channel }}">{% endif %}
+        {% if f.theme %}<input type="hidden" name="theme" value="{{ f.theme }}">{% endif %}
+        {% if f.kind %}<input type="hidden" name="kind" value="{{ f.kind }}">{% endif %}
+        {% if f.per_episode %}<input type="hidden" name="per_episode" value="1">{% endif %}
+        {% if f.year_from %}<input type="hidden" name="year_from" value="{{ f.year_from }}">{% endif %}
+        {% if f.year_to %}<input type="hidden" name="year_to" value="{{ f.year_to }}">{% endif %}
+        {% if f.q %}<input type="hidden" name="q" value="{{ f.q }}">{% endif %}
+        <select name="sort" aria-label="排序" onchange="this.form.submit()">
+          {% for k, v in sorts.items() %}
+            <option value="{{ k }}" {% if f.sort == k %}selected{% endif %}>{{ v }}</option>
+          {% endfor %}
+        </select>
+        <select name="library" aria-label="片源状态" onchange="this.form.submit()">
+          <option value="">片源：全部</option>
+          {% for k, v in library_filters.items() if not (to_download and k == "have") %}
+            <option value="{{ k }}" {% if f.library == k %}selected{% endif %}>片源：{{ v }}</option>
+          {% endfor %}
+        </select>
+        {% if f.has_active_filters %}
+          <a class="chip chip-reset" href="{{ path }}?tab={{ eff_tab }}{% if not to_download and f.status != 'included' %}&status={{ f.status }}{% endif %}">清除</a>
+        {% endif %}
+        <button type="button"
+                class="chip rail-mobile-toggle {% if adv_cnt %}on{% endif %}"
+                onclick="toggleMobileRail(this)"
+                aria-expanded="false"
+                data-closed-label="{{ '筛选 · ' ~ adv_cnt ~ ' ▼' if adv_cnt else '筛选 ▼' }}"
+                data-open-label="{{ '收起 · ' ~ adv_cnt ~ ' ▲' if adv_cnt else '收起 ▲' }}">{{ '筛选 · ' ~ adv_cnt ~ ' ▼' if adv_cnt else '筛选 ▼' }}</button>
+      </form>
     </div>
 
     <div class="rail-collapsible">
     <div class="rail-row">
       <span class="rail-lab">来源</span>
-      <a class="chip {% if not f.brand and not f.channel and not f.kind %}on{% endif %}"
-         href="{{ path }}?{{ f.query_string(tab=eff_tab, brand='', channel='', kind='', page=1) }}">全部</a>
-      {% if eff_tab != "youtube" %}
-        {% for b in brands %}
-          {% set dot_cls = "dot-uk2" if b.code == "UK-2" else ("dot-uk1" if b.code == "UK-1" else ("dot-us5" if b.code == "US-5" else "dot-other")) %}
-          <a class="chip {% if f.brand == b.code %}on{% endif %}"
-             href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, brand='' if f.brand == b.code else b.code, channel='', kind='', page=1) }}"><span class="dot {{ dot_cls }}"></span>{{ b.name }}</a>
-        {% endfor %}
-        <a class="chip {% if f.kind == 'film' %}on{% endif %}"
-           href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, kind='' if f.kind == 'film' else 'film', brand='', channel='', page=1) }}"><span class="dot dot-other"></span>纪录长片</a>
-        <a class="chip {% if f.brand == 'none' %}on{% endif %}"
-           href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, brand='' if f.brand == 'none' else 'none', channel='', kind='', page=1) }}"><span class="dot dot-other"></span>跨品牌</a>
-      {% endif %}
-      {% if eff_tab != "tv" %}
-        {% for ch in channels %}
-          <a class="chip {% if f.channel == ch.key %}on{% endif %}"
-             href="{{ path }}?{{ f.query_string(tab='youtube' if eff_tab == 'youtube' else eff_tab, channel='' if f.channel == ch.key else ch.key, brand='', kind='', page=1) }}"><span class="dot dot-yt"></span>{{ ch.name }}</a>
-        {% endfor %}
-      {% endif %}
+      <div class="rail-chips">
+        <a class="chip chip-all {% if not f.brand and not f.channel and not f.kind and not f.per_episode %}on{% endif %}"
+           href="{{ path }}?{{ f.query_string(tab=eff_tab, brand='', channel='', kind='', per_episode=False, page=1) }}">全部</a>
+        {% if eff_tab != "youtube" %}
+          {% for b in brands %}
+            {% set dot_cls = "dot-uk2" if b.code == "UK-2" else ("dot-uk1" if b.code == "UK-1" else ("dot-us5" if b.code == "US-5" else "dot-other")) %}
+            <a class="chip {% if f.brand == b.code %}on{% endif %}"
+               href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, brand='' if f.brand == b.code else b.code, channel='', kind='', per_episode=False, page=1) }}"><span class="dot {{ dot_cls }}"></span>{{ b.name }}</a>
+          {% endfor %}
+          <a class="chip {% if f.brand == 'none' %}on{% endif %}"
+             href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, brand='' if f.brand == 'none' else 'none', channel='', kind='', per_episode=False, page=1) }}"><span class="dot dot-other"></span>跨品牌</a>
+          <a class="chip {% if f.kind == 'film' %}on{% endif %}"
+             href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, kind='' if f.kind == 'film' else 'film', brand='', channel='', per_episode=False, page=1) }}"><span class="dot dot-other"></span>纪录长片</a>
+          <a class="chip {% if f.per_episode %}on{% endif %}"
+             href="{{ path }}?{{ f.query_string(tab='tv' if eff_tab == 'tv' else eff_tab, per_episode=not f.per_episode, brand='', channel='', kind='', page=1) }}"><span class="dot dot-sw"></span>按集精选</a>
+        {% endif %}
+        {% if eff_tab != "tv" %}
+          {% for ch in channels %}
+            <a class="chip {% if f.channel == ch.key %}on{% endif %}"
+               href="{{ path }}?{{ f.query_string(tab='youtube' if eff_tab == 'youtube' else eff_tab, channel='' if f.channel == ch.key else ch.key, brand='', kind='', per_episode=False, page=1) }}"><span class="dot dot-yt"></span>{{ ch.name }}</a>
+          {% endfor %}
+        {% endif %}
+      </div>
     </div>
 
     <div class="rail-row">
       <span class="rail-lab">主题</span>
-      <a class="chip {% if not f.theme %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, theme='', page=1) }}">全部</a>
-      {% for th in themes %}
-        <a class="chip {% if active_parent == th.key %}on{% endif %}"
-           href="{{ path }}?{{ f.query_string(tab=eff_tab, theme='' if f.theme == th.key else th.key, page=1) }}">{{ th.name }}</a>
-      {% endfor %}
+      <div class="rail-chips">
+        <a class="chip chip-all {% if not f.theme %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, theme='', page=1) }}">全部</a>
+        {% for th in themes %}
+          <a class="chip {% if active_parent == th.key %}on{% endif %}"
+             href="{{ path }}?{{ f.query_string(tab=eff_tab, theme='' if f.theme == th.key else th.key, page=1) }}">{{ th.name }}</a>
+        {% endfor %}
+      </div>
     </div>
 
     {% if sub_themes %}
     <div class="rail-row rail-sub">
       <span class="rail-lab">细分</span>
-      <a class="chip {% if f.theme == active_parent %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, theme=active_parent, page=1) }}">本类全部</a>
-      {% for st in sub_themes %}
-        <a class="chip {% if f.theme == st.key %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, theme=st.key, page=1) }}">{{ st.name }}</a>
-      {% endfor %}
+      <div class="rail-chips">
+        <a class="chip chip-all {% if f.theme == active_parent %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, theme=active_parent, page=1) }}">本类全部</a>
+        {% for st in sub_themes %}
+          <a class="chip {% if f.theme == st.key %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, theme=st.key, page=1) }}">{{ st.name }}</a>
+        {% endfor %}
+      </div>
     </div>
     {% endif %}
 
@@ -79,31 +121,19 @@
       {% if f.channel %}<input type="hidden" name="channel" value="{{ f.channel }}">{% endif %}
       {% if f.theme %}<input type="hidden" name="theme" value="{{ f.theme }}">{% endif %}
       {% if f.kind %}<input type="hidden" name="kind" value="{{ f.kind }}">{% endif %}
+      {% if f.per_episode %}<input type="hidden" name="per_episode" value="1">{% endif %}
+      {% if f.library %}<input type="hidden" name="library" value="{{ f.library }}">{% endif %}
+      <input type="hidden" name="sort" value="{{ f.sort }}">
 
-      <span class="rail-lab">筛选</span>
-      <label class="inline-field">年份
+      <span class="rail-lab">年份</span>
+      <label class="inline-field">
         <input name="year_from" size="4" inputmode="numeric" placeholder="从" value="{{ f.year_from or '' }}">–<input name="year_to" size="4" inputmode="numeric" placeholder="至" value="{{ f.year_to or '' }}">
       </label>
-      <select name="library" aria-label="片源状态" onchange="this.form.submit()">
-        <option value="">片源：全部</option>
-        {% for k, v in library_filters.items() if not (to_download and k == "have") %}
-          <option value="{{ k }}" {% if f.library == k %}selected{% endif %}>片源：{{ v }}</option>
-        {% endfor %}
-      </select>
-      <select name="sort" aria-label="排序" onchange="this.form.submit()">
-        {% for k, v in sorts.items() %}
-          <option value="{{ k }}" {% if f.sort == k %}selected{% endif %}>排序：{{ v }}</option>
-        {% endfor %}
-      </select>
-      <input type="search" name="q" class="rail-q" placeholder="页内搜片名或简介" value="{{ f.q }}" aria-label="页内搜索">
-      <button type="submit">应用</button>
-      {% if to_download %}
-        <a class="chip {% if f.library == 'planned' %}on{% endif %}" href="{{ path }}?{{ f.query_string(tab=eff_tab, library='' if f.library == 'planned' else 'planned', page=1) }}">只看计划中</a>
+      <button type="submit" class="btn-sm">应用</button>
+      {% if f.q %}
+        <a class="chip chip-reset" href="{{ path }}?{{ f.query_string(tab=eff_tab, q='', page=1) }}">词：{{ f.q }} ×</a>
       {% endif %}
-      {% if f.has_active_filters %}
-        <a class="chip chip-reset" href="{{ path }}?tab={{ eff_tab }}{% if not to_download and f.status != 'included' %}&status={{ f.status }}{% endif %}">清除筛选</a>
-      {% endif %}
-      <span class="rail-count">共 <b>{{ page.total }}</b> 部</span>
+      <span class="rail-count rail-desktop-only">共 <b>{{ page.total }}</b> 部</span>
     </form>
     </div>
   </div>
@@ -114,6 +144,7 @@
 <div class="page-head">
   <h1>
     {% if to_download %}待下载
+    {% elif f.per_episode %}按集精选系列
     {% elif f.kind == "film" %}纪录长片
     {% elif f.brand == "none" %}跨品牌纪录剧集
     {% elif eff_tab == "youtube" %}YouTube 科普

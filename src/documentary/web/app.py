@@ -58,7 +58,13 @@ POSTER_LARGE_BASE = "https://image.tmdb.org/t/p/w342"
 STILL_BASE = "https://image.tmdb.org/t/p/w300"
 STILL_LARGE_BASE = "https://image.tmdb.org/t/p/w780"
 BACKDROP_BASE = "https://image.tmdb.org/t/p/w780"
-TRACKING_FILTER_ZH = {ALL_STATUS: "全部", **TRACKING_ZH}
+TRACKING_FILTER_ZH = {
+    INCLUDED: "已收录",
+    PENDING: "待审核",
+    ALL_STATUS: "全部",
+    EXCLUDED: "已排除",
+    "upcoming": "待播",
+}
 QUICK_EXCLUDE_REASONS = ["真人秀/杂片", "题材不感兴趣", "非英语/暂不看"]
 ZH_ORIGIN_ZH = {"tmdb": "TMDB", "jellyfin": "Jellyfin", "llm": "AI 翻译", "manual": "人工编辑"}
 MATCH_METHOD_ZH = {
@@ -388,6 +394,7 @@ def create_app(
         channel: str = "",
         theme: str = "",
         kind: str = "",
+        per_episode: str = "",
         year_from: Annotated[str, Query()] = "",
         year_to: Annotated[str, Query()] = "",
         library: str = "",
@@ -403,6 +410,7 @@ def create_app(
             channel=channel,
             theme=theme,
             kind=kind if kind in queries.KINDS else "",
+            per_episode=per_episode in ("1", "true", "on"),
             year_from=int(year_from) if year_from.isdigit() else None,
             year_to=int(year_to) if year_to.isdigit() else None,
             library=library if library in queries.LIBRARY_FILTERS else "",
@@ -457,6 +465,7 @@ def create_app(
         channel: str = "",
         theme: str = "",
         kind: str = "",
+        per_episode: str = "",
         year_from: Annotated[str, Query()] = "",
         year_to: Annotated[str, Query()] = "",
         library: str = "",
@@ -470,6 +479,7 @@ def create_app(
             channel=channel,
             theme=theme,
             kind=kind,
+            per_episode=per_episode,
             year_from=year_from,
             year_to=year_to,
             library=library,

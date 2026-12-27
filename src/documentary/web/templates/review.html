@@ -3,52 +3,72 @@
 {% block title %}审核 · 纪录片跟踪{% endblock %}
 
 {% block rail %}
-<div class="rail{% if rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q %} rail-mobile-open{% endif %}">
+{% set rev_adv = (1 if rf.suggestion else 0) + (1 if rf.theme else 0) + (1 if rf.q else 0) %}
+<div class="rail">
   <div class="wrap rail-in">
     <div class="rail-row rail-primary-row">
-      <span class="rail-lab">来源</span>
-      <a class="chip {% if not rf.source %}on{% endif %}" href="/review?{{ rf.query_string(source='', page=1) }}">全部 {{ review_page.all_pending }}</a>
-      {% for src_key, src_label, src_cnt in review_page.source_options %}
-        <a class="chip {% if rf.source == src_key %}on{% endif %}" href="/review?{{ rf.query_string(source='' if rf.source == src_key else src_key, page=1) }}">{{ src_label }} {{ src_cnt }}</a>
-      {% endfor %}
-      <button type="button" class="chip rail-mobile-toggle" onclick="toggleMobileRail(this)" aria-expanded="{{ 'true' if (rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q) else 'false' }}">{{ "收起筛选 ▲" if (rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q) else "展开筛选 ▼" }}</button>
+      <div class="rail-chips">
+        <a class="chip chip-all {% if not rf.source %}on{% endif %}" href="/review?{{ rf.query_string(source='', page=1) }}">全部 {{ review_page.all_pending }}</a>
+        {% for src_key, src_label, src_cnt in review_page.source_options %}
+          <a class="chip {% if rf.source == src_key %}on{% endif %}" href="/review?{{ rf.query_string(source='' if rf.source == src_key else src_key, page=1) }}">{{ src_label }} <span class="chip-num">{{ src_cnt }}</span></a>
+        {% endfor %}
+      </div>
+      <form class="rail-quick-form" method="get" action="/review">
+        {% if rf.source %}<input type="hidden" name="source" value="{{ rf.source }}">{% endif %}
+        {% if rf.suggestion %}<input type="hidden" name="suggestion" value="{{ rf.suggestion }}">{% endif %}
+        {% if rf.theme %}<input type="hidden" name="theme" value="{{ rf.theme }}">{% endif %}
+        {% if rf.q %}<input type="hidden" name="q" value="{{ rf.q }}">{% endif %}
+        <select name="sort" aria-label="排序" onchange="this.form.submit()">
+          {% for sk, sv in REVIEW_SORTS.items() %}
+            <option value="{{ sk }}" {% if rf.sort == sk %}selected{% endif %}>{{ sv }}</option>
+          {% endfor %}
+        </select>
+        <select name="year_from" aria-label="起始年份" onchange="this.form.submit()">
+          <option value="">年份：全部</option>
+          {% for yr in YEAR_PRESETS %}
+            <option value="{{ yr }}" {% if rf.year_from == yr %}selected{% endif %}>{{ yr }} 年起</option>
+          {% endfor %}
+        </select>
+        {% if rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q or rf.sort != 'group' %}
+          <a class="chip chip-reset" href="/review">清除</a>
+        {% endif %}
+        <button type="button"
+                class="chip rail-mobile-toggle {% if rev_adv %}on{% endif %}"
+                onclick="toggleMobileRail(this)"
+                aria-expanded="false"
+                data-closed-label="{{ '筛选 · ' ~ rev_adv ~ ' ▼' if rev_adv else '筛选 ▼' }}"
+                data-open-label="{{ '收起 · ' ~ rev_adv ~ ' ▲' if rev_adv else '收起 ▲' }}">{{ '筛选 · ' ~ rev_adv ~ ' ▼' if rev_adv else '筛选 ▼' }}</button>
+      </form>
     </div>
     <div class="rail-collapsible">
     <div class="rail-row">
       <span class="rail-lab">建议</span>
-      <a class="chip {% if not rf.suggestion %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='', page=1) }}">全部</a>
-      {% for sk, slabel in REVIEW_SUGGESTIONS.items() %}
-        <a class="chip {% if rf.suggestion == sk %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='' if rf.suggestion == sk else sk, page=1) }}">{{ slabel }} {{ review_page.suggestion_counts.get(sk, 0) }}</a>
-      {% endfor %}
-      <span class="rail-sep" aria-hidden="true"></span>
+      <div class="rail-chips">
+        <a class="chip chip-all {% if not rf.suggestion %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='', page=1) }}">全部</a>
+        {% for sk, slabel in REVIEW_SUGGESTIONS.items() %}
+          <a class="chip {% if rf.suggestion == sk %}on{% endif %}" href="/review?{{ rf.query_string(suggestion='' if rf.suggestion == sk else sk, page=1) }}">{{ slabel }} <span class="chip-num">{{ review_page.suggestion_counts.get(sk, 0) }}</span></a>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="rail-row">
       <span class="rail-lab">主题</span>
-      <a class="chip {% if not rf.theme %}on{% endif %}" href="/review?{{ rf.query_string(theme='', page=1) }}">全部</a>
-      {% for th in top_themes %}
-        <a class="chip {% if rf.theme == th.key %}on{% endif %}" href="/review?{{ rf.query_string(theme='' if rf.theme == th.key else th.key, page=1) }}">{{ th.name }}</a>
-      {% endfor %}
+      <div class="rail-chips">
+        <a class="chip chip-all {% if not rf.theme %}on{% endif %}" href="/review?{{ rf.query_string(theme='', page=1) }}">全部</a>
+        {% for th in top_themes %}
+          <a class="chip {% if rf.theme == th.key %}on{% endif %}" href="/review?{{ rf.query_string(theme='' if rf.theme == th.key else th.key, page=1) }}">{{ th.name }}</a>
+        {% endfor %}
+      </div>
     </div>
     <form class="rail-row rail-controls" method="get" action="/review">
       {% if rf.source %}<input type="hidden" name="source" value="{{ rf.source }}">{% endif %}
       {% if rf.suggestion %}<input type="hidden" name="suggestion" value="{{ rf.suggestion }}">{% endif %}
       {% if rf.theme %}<input type="hidden" name="theme" value="{{ rf.theme }}">{% endif %}
-      <span class="rail-lab">筛选</span>
-      <select name="year_from" aria-label="起始年份" onchange="this.form.submit()">
-        <option value="">年份：全部</option>
-        {% for yr in YEAR_PRESETS %}
-          <option value="{{ yr }}" {% if rf.year_from == yr %}selected{% endif %}>{{ yr }} 年起</option>
-        {% endfor %}
-      </select>
-      <select name="sort" aria-label="排序" onchange="this.form.submit()">
-        {% for sk, sv in REVIEW_SORTS.items() %}
-          <option value="{{ sk }}" {% if rf.sort == sk %}selected{% endif %}>排序：{{ sv }}</option>
-        {% endfor %}
-      </select>
-      <input type="search" name="q" class="rail-q" placeholder="搜待审片名或简介" value="{{ rf.q }}" aria-label="搜待审片名">
-      <button type="submit">筛选</button>
-      {% if rf.source or rf.suggestion or rf.theme or rf.year_from or rf.q or rf.sort != 'group' %}
-        <a class="chip chip-reset" href="/review">清除</a>
-      {% endif %}
-      <span class="rail-count">匹配 <b>{{ total }}</b> 条</span>
+      {% if rf.year_from %}<input type="hidden" name="year_from" value="{{ rf.year_from }}">{% endif %}
+      {% if rf.sort != 'group' %}<input type="hidden" name="sort" value="{{ rf.sort }}">{% endif %}
+      <span class="rail-lab">过滤</span>
+      <input type="search" name="q" class="rail-q" placeholder="筛选待审片名或简介" value="{{ rf.q }}" aria-label="筛选待审片名">
+      <button type="submit" class="btn-sm">应用</button>
+      <span class="rail-count rail-desktop-only">匹配 <b>{{ total }}</b> 条</span>
     </form>
     </div>
   </div>
