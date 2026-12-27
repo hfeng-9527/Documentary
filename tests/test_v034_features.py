@@ -378,6 +378,7 @@ def test_unified_nav_sources_theme_episodes_review_strip_and_css_fixes(tmdb_sett
         r_css = client.get("/static/style.css")
         assert ".chip.rail-mobile-toggle { display: none;" in r_css.text
         assert ".chip.chip-all.on {" in r_css.text
+        assert "grid-template-columns: minmax(0, 1fr);" in r_css.text
         assert (
             ".stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));"
             in r_css.text

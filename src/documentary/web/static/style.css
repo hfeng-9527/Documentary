@@ -175,13 +175,13 @@ code { background: var(--bg-subtle); border: 1px solid var(--line); padding: .04
   -webkit-backdrop-filter: saturate(160%) blur(14px);
   border-bottom: 1px solid var(--line);
 }
-.rail-in { padding-block: .42rem; display: grid; gap: .3rem; }
-.rail-row { display: flex; flex-wrap: wrap; gap: .28rem .4rem; align-items: center; }
-.rail-chips { display: flex; flex-wrap: wrap; gap: .26rem; align-items: center; flex: 1 1 auto; min-width: 0; }
-.rail-quick-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .28rem; margin-left: auto; flex: none; }
+.rail-in { padding-block: .42rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
+.rail-row { display: flex; flex-wrap: wrap; gap: .28rem .4rem; align-items: center; min-width: 0; max-width: 100%; }
+.rail-chips { display: flex; flex-wrap: wrap; gap: .26rem; align-items: center; flex: 1 1 auto; min-width: 0; max-width: 100%; }
+.rail-quick-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .28rem; margin-left: auto; flex: none; max-width: 100%; }
 .rail-quick-form select { font-size: .81rem; padding: .2rem .5rem; }
 .rail-sub { padding-left: 3.1rem; }
-.rail-collapsible { display: grid; gap: .3rem; }
+.rail-collapsible { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; }
 .rail-sep { width: 1px; height: 1rem; background: var(--line-strong); margin: 0 .2rem; display: inline-block; }
 .chip.rail-mobile-toggle { display: none; margin-left: auto; font-weight: 600; }
 .rail-lab {
@@ -191,6 +191,7 @@ code { background: var(--bg-subtle); border: 1px solid var(--line); padding: .04
   text-transform: uppercase;
   color: var(--muted);
   min-width: 2.8rem;
+  flex: none;
 }
 .chip {
   font: inherit;
@@ -997,8 +998,8 @@ form.inline { margin: .5rem 0; display: flex; flex-wrap: wrap; gap: .45rem; alig
     padding-bottom: 1px;
   }
   .rail-chips::-webkit-scrollbar { display: none; }
-  .rail-quick-form { width: 100%; margin-left: 0; flex-wrap: nowrap; gap: .28rem; }
-  .rail-quick-form select { flex: 1 1 0; min-width: 0; font-size: .8rem; padding: .22rem .36rem; }
+  .rail-quick-form { width: 100%; margin-left: 0; flex-wrap: nowrap; gap: .28rem; min-width: 0; }
+  .rail-quick-form select { flex: 1 1 0; min-width: 0; width: 0; font-size: .8rem; padding: .22rem .36rem; }
   .chip.rail-mobile-toggle { display: inline-flex; flex: none; margin-left: 0; }
   .rail:not(.rail-mobile-open) .rail-collapsible { display: none; }
   .rail-desktop-only { display: none; }
