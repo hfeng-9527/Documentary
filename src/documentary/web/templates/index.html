@@ -9,14 +9,14 @@
     <a href="/to-download"><b>{{ counts.get("to_download_titles", 0) }}</b>待下载</a>
     <a href="/to-download?library=planned"><b>{{ counts.get("planned_titles", 0) }}</b>有计划中</a>
     <a href="/titles?tab=all&library=have"><b>{{ counts.get("have_titles", 0) }}</b>全部已入库</a>
-    {% if counts.get("partial_titles", 0) %}
     <a href="/titles?tab=all&library=partial"><b>{{ counts.get("partial_titles", 0) }}</b>部分入库</a>
-    {% endif %}
     <a href="/review" class="{% if counts.get('pending', 0) %}stat-warn{% endif %}"><b>{{ counts.get("pending", 0) }}</b>待审核</a>
-    <a href="/jellyfin/unmatched" class="{% if jf_unmatched %}stat-warn{% endif %}"><b>{{ jf_unmatched }}</b>Jellyfin 未匹配</a>
     <a href="/titles?tab=tv&status=upcoming"><b>{{ counts.get("upcoming", 0) }}</b>待播</a>
     <a href="/titles?status=all"><b>{{ counts.get("total_titles", 0) }}</b>全部状态</a>
   </div>
+  {% if jf_unmatched %}
+    <p class="hint-banner">Jellyfin 有 <b>{{ jf_unmatched }}</b> 条未匹配条目等待处理 —— <a href="/jellyfin/unmatched">去手工绑定或忽略 →</a></p>
+  {% endif %}
 </section>
 
 <section class="card source-grid-wrap">
@@ -24,13 +24,13 @@
     <h2>快速按来源浏览</h2>
     <div class="inline-links">
       <a class="muted" href="/titles?tab=tv&status=all">电视纪录片 →</a>
-      <a class="muted" href="/evergreen">长青栏目 →</a>
       <a class="muted" href="/titles?tab=youtube">YouTube →</a>
+      <a class="muted" href="/jellyfin/unmatched?show=matched">Jellyfin 对齐 →</a>
     </div>
   </div>
   <div class="source-grid">
     <div class="source-col">
-      <h3>电视品牌</h3>
+      <h3>电视纪录片</h3>
       {% if sources.brands %}
       <ul class="source-list">
         {% for item in sources.brands %}{% set b = item.brand %}
@@ -59,25 +59,6 @@
         {% endif %}
       </ul>
       {% else %}<p class="muted">尚未同步品牌。</p>{% endif %}
-    </div>
-
-    <div class="source-col">
-      <h3>重点长青栏目（<a href="/evergreen">专页</a>）</h3>
-      {% if sources.series %}
-      <ul class="source-list">
-        {% for item in sources.series %}{% set sw = item.series %}
-        <li>
-          {% if item.title %}
-            <a href="/title/{{ item.title.id }}"><span class="dot dot-sw"></span><span class="src-name">{{ item.title.display_title }}</span></a>
-            <span class="src-counts muted">{{ item.episodes }} 集</span>
-          {% else %}
-            <span><span class="dot dot-sw"></span>{{ sw.name }}</span>
-            <span class="src-counts muted">待拉取</span>
-          {% endif %}
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}<p class="muted">尚未同步栏目。</p>{% endif %}
     </div>
 
     <div class="source-col">

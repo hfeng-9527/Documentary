@@ -13,7 +13,6 @@
       <a class="brand" href="/">纪录片跟踪 <span class="version">v{{ version }}</span></a>
       <nav aria-label="主导航">
         <a href="/titles" class="{% if nav_path == '/titles' and nav_tab != 'youtube' %}on{% endif %}">纪录片</a>
-        <a href="/evergreen" class="{% if nav_path == '/evergreen' %}on{% endif %}">长青栏目</a>
         <a href="/titles?tab=youtube" class="{% if nav_path == '/titles' and nav_tab == 'youtube' %}on{% endif %}">YouTube</a>
         <a href="/to-download" class="{% if nav_path == '/to-download' %}on{% endif %}">待下载</a>
         <a href="/review" class="{% if nav_path == '/review' %}on{% endif %}">审核{% if pending_badge %}<span class="nav-pill">{{ pending_badge }}</span>{% endif %}</a>

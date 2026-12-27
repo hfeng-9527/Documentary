@@ -59,6 +59,7 @@
               {{ ep.display_name }}
             </a>
             {{ en_subtitle(ep.name_zh, ep.name_en) }}
+            {% if t.per_episode and ep.tracking_status %}{{ tracking_badge(ep.tracking_status) }}{% endif %}
           </div>
           <span class="muted ep-date">
             <a href="/title/{{ t.id }}">{{ t.display_title }}</a> · S{{ "%02d"|format(se.season_number) }}E{{ "%02d"|format(ep.episode_number) }}{% if ep.air_date %} · {{ ep.air_date }}{% endif %}

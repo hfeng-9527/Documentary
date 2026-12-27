@@ -38,6 +38,7 @@ from documentary.pipeline.discover import sync_season_episodes_from_tmdb
 from documentary.pipeline.prescreen import EXCLUDE, INCLUDE, ORIGIN_ZH
 from documentary.pipeline.states import (
     ACTOR_ZH,
+    EXCLUDED,
     INCLUDED,
     LIBRARY_ZH,
     PENDING,
@@ -140,6 +141,7 @@ def create_app(
         TRIGGER_ZH=TRIGGER_ZH,
         TRACKING_ZH=TRACKING_ZH,
         TRACKING_FILTER_ZH=TRACKING_FILTER_ZH,
+        EP_STATUS_ZH=queries.EP_STATUS_ZH,
         LIBRARY_ZH=LIBRARY_ZH,
         SUGGESTION_ZH=SUGGESTION_ZH,
         REVIEW_SUGGESTIONS=queries.REVIEW_SUGGESTIONS,
@@ -212,7 +214,6 @@ def create_app(
             {
                 "brands": [],
                 "other_tv": {"films": 0, "cross_brand": 0},
-                "series": [],
                 "channels": [],
             },
         )
@@ -252,11 +253,11 @@ def create_app(
     def health():
         return "ok"
 
-    # ---------- 长青栏目专页 ----------
+    # ---------- 历史 /evergreen 入口重定向至统一纪录片列表 ----------
 
-    @app.get("/evergreen", response_class=HTMLResponse)
-    def evergreen(request: Request, s: DB):
-        return render(request, "evergreen.html", s=s, items=queries.evergreen_hub(s))
+    @app.get("/evergreen")
+    def evergreen():
+        return RedirectResponse("/titles?tab=tv", status_code=302)
 
     # ---------- 审核工作台 ----------
 
@@ -305,6 +306,7 @@ def create_app(
             total=rp.total,
             themes=all_th,
             top_themes=[t for t in all_th if t.parent_key is None],
+            ep_series_pending=queries.per_episode_pending_overview(s),
         )
 
     @app.post("/review/{title_id}")
@@ -386,8 +388,6 @@ def create_app(
         channel: str = "",
         theme: str = "",
         kind: str = "",
-        series_only: str = "",
-        compact: str = "",
         year_from: Annotated[str, Query()] = "",
         year_to: Annotated[str, Query()] = "",
         library: str = "",
@@ -403,8 +403,6 @@ def create_app(
             channel=channel,
             theme=theme,
             kind=kind if kind in queries.KINDS else "",
-            series_only=series_only in ("1", "true", "on"),
-            compact=compact in ("1", "true", "on"),
             year_from=int(year_from) if year_from.isdigit() else None,
             year_to=int(year_to) if year_to.isdigit() else None,
             library=library if library in queries.LIBRARY_FILTERS else "",
@@ -421,6 +419,9 @@ def create_app(
         sub_themes = [t for t in all_th if t.parent_key == active_parent] if active_parent else []
         eff_tab = (
             f.effective_tab if not to_download else (f.tab if f.tab in queries.TABS else "all")
+        )
+        matched_eps, matched_eps_total = queries.theme_matched_episodes(
+            s, f, eff_tab, to_download=to_download
         )
         return render(
             request,
@@ -439,6 +440,8 @@ def create_app(
             active_parent=active_parent,
             sorts=queries.SORTS,
             library_filters=queries.LIBRARY_FILTERS,
+            matched_episodes=matched_eps,
+            matched_episodes_total=matched_eps_total,
         )
 
     @app.get("/titles", response_class=HTMLResponse)
@@ -454,8 +457,6 @@ def create_app(
         channel: str = "",
         theme: str = "",
         kind: str = "",
-        series_only: str = "",
-        compact: str = "",
         year_from: Annotated[str, Query()] = "",
         year_to: Annotated[str, Query()] = "",
         library: str = "",
@@ -469,8 +470,6 @@ def create_app(
             channel=channel,
             theme=theme,
             kind=kind,
-            series_only=series_only,
-            compact=compact,
             year_from=year_from,
             year_to=year_to,
             library=library,
@@ -648,6 +647,120 @@ def create_app(
             return _render_episode_drawer(request, s, episode_id, mutated=True)
         return RedirectResponse(f"/episode/{episode_id}", status_code=303)
 
+    @app.post("/episode/{episode_id}/tracking")
+    def update_episode_tracking(
+        request: Request,
+        s: DB,
+        episode_id: int,
+        action: Annotated[str, Form()],
+        reason: Annotated[str, Form()] = "",
+        scope: Annotated[str, Form()] = "library",
+        view: Annotated[str, Form()] = "theme",
+        ep_status: Annotated[str, Form()] = "",
+        ep_theme: Annotated[str, Form()] = "",
+        ep_year: Annotated[str, Form()] = "",
+        ep_lib: Annotated[str, Form()] = "",
+        ep_q: Annotated[str, Form()] = "",
+        ep_page: Annotated[str, Form()] = "1",
+    ):
+        ep = s.scalar(
+            select(Episode)
+            .options(selectinload(Episode.season).selectinload(Season.title))
+            .where(Episode.id == episode_id)
+        )
+        if ep is None:
+            _404()
+        target_map = {"include": INCLUDED, "exclude": EXCLUDED, "pending": PENDING}
+        if action not in target_map:
+            raise HTTPException(400, "action 只能是 include、exclude 或 pending")
+        new_st = target_map[action]
+        actions.change_episode_tracking(s, ep, new_st, reason=reason)
+        if scope == "drawer":
+            s.commit()
+            if is_htmx(request):
+                s.expire_all()
+                return _render_episode_drawer(request, s, episode_id, mutated=True)
+            return RedirectResponse(f"/episode/{episode_id}", status_code=303)
+        if scope == "episode_page":
+            s.commit()
+            if is_htmx(request):
+                return Response(status_code=200, headers={"HX-Redirect": f"/episode/{episode_id}"})
+            return RedirectResponse(f"/episode/{episode_id}", status_code=303)
+        if scope == "theme_card" and is_htmx(request):
+            s.commit()
+            done = TRACKING_ZH.get(new_st, new_st)
+            return HTMLResponse(
+                f'<p class="done muted">{html.escape(ep.display_name)}：{done}'
+                f' · <a href="/episode/{ep.id}">详情</a></p>'
+            )
+        if is_htmx(request):
+            return _library_fragment(
+                request,
+                s,
+                ep.season.title,
+                ep.season_id if view == "season" else None,
+                selected_season=ep.season.season_number if view == "season" else None,
+                view=view,
+                ep_status=ep_status,
+                ep_theme=ep_theme,
+                ep_year=int(ep_year) if ep_year.isdigit() else None,
+                ep_lib=ep_lib,
+                ep_q=ep_q,
+                ep_page=int(ep_page) if ep_page.isdigit() else 1,
+            )
+        s.commit()
+        return back(request, f"/title/{ep.season.title_id}")
+
+    @app.post("/title/{title_id}/episode-tracking-batch")
+    def batch_episode_tracking_route(
+        request: Request,
+        s: DB,
+        title_id: int,
+        group_key: Annotated[str, Form()],
+        action: Annotated[str, Form()],
+        ep_status: Annotated[str, Form()] = "",
+        ep_theme: Annotated[str, Form()] = "",
+        ep_year: Annotated[str, Form()] = "",
+        ep_lib: Annotated[str, Form()] = "",
+        ep_q: Annotated[str, Form()] = "",
+        ep_page: Annotated[str, Form()] = "1",
+    ):
+        title = _get_title(s, title_id)
+        target_map = {"include": INCLUDED, "exclude": EXCLUDED, "pending": PENDING}
+        if action not in target_map:
+            raise HTTPException(400, "action 只能是 include、exclude 或 pending")
+        ep_year_int = int(ep_year) if ep_year.isdigit() else None
+        all_th = queries.all_themes(s)
+        ctx = queries.episode_theme_context(
+            title,
+            ep_status=ep_status,
+            ep_theme=group_key,
+            ep_year=ep_year_int,
+            ep_lib=ep_lib,
+            ep_q=ep_q,
+            all_themes_list=all_th,
+        )
+        eps = [item.episode for g in ctx["ep_groups"] for item in g.items]
+        actions.batch_episode_tracking(
+            s, eps, target_map[action], reason=f"按主题组批量操作（{group_key}）"
+        )
+        if is_htmx(request):
+            return _library_fragment(
+                request,
+                s,
+                title,
+                None,
+                view="theme",
+                ep_status=ep_status,
+                ep_theme=ep_theme,
+                ep_year=ep_year_int,
+                ep_lib=ep_lib,
+                ep_q=ep_q,
+                ep_page=int(ep_page) if ep_page.isdigit() else 1,
+            )
+        s.commit()
+        return back(request, f"/title/{title_id}")
+
     # ---------- 侧滑快速预览抽屉 ----------
 
     @app.get("/title/{title_id}/drawer", response_class=HTMLResponse)
@@ -693,6 +806,7 @@ def create_app(
         title_id: int,
         view: str = "theme",
         season: int | None = None,
+        ep_status: str = "",
         ep_theme: str = "",
         ep_year: Annotated[str, Query()] = "",
         ep_lib: str = "",
@@ -744,6 +858,7 @@ def create_app(
                 selected_season=season,
                 open_season=open_season,
                 view=eff_view,
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=ep_year_int,
                 ep_lib=ep_lib,
@@ -760,13 +875,14 @@ def create_app(
         title_id: int,
         view: str = "theme",
         season: int | None = None,
+        ep_status: str = "",
         ep_theme: str = "",
         ep_year: Annotated[str, Query()] = "",
         ep_lib: str = "",
         ep_q: str = "",
         ep_page: int = 1,
     ):
-        """局部刷新季/分集面板（切季、切主题、翻页时不重置整页滚动位置）。"""
+        """局部刷新季/分集面板（切季、切状态、切主题、翻页时不重置整页滚动位置）。"""
         title = _get_title(s, title_id)
         all_th = queries.all_themes(s)
         return render(
@@ -780,6 +896,7 @@ def create_app(
                 title,
                 selected_season=season,
                 view="season" if view == "season" else "theme",
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=int(ep_year) if ep_year.isdigit() else None,
                 ep_lib=ep_lib,
@@ -976,6 +1093,7 @@ def create_app(
         themes: Annotated[list[str] | None, Form()] = None,
         scope: Annotated[str, Form()] = "library",
         view: Annotated[str, Form()] = "theme",
+        ep_status: Annotated[str, Form()] = "",
         ep_theme: Annotated[str, Form()] = "",
         ep_year: Annotated[str, Form()] = "",
         ep_lib: Annotated[str, Form()] = "",
@@ -1010,6 +1128,7 @@ def create_app(
                 selected_season=ep.season.season_number if view == "season" else None,
                 open_season=ep.season_id if view == "season" else None,
                 view=view,
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=int(ep_year) if ep_year.isdigit() else None,
                 ep_lib=ep_lib,
@@ -1034,6 +1153,7 @@ def create_app(
         *,
         selected_season: int | None = None,
         view: str = "theme",
+        ep_status: str = "",
         ep_theme: str = "",
         ep_year: int | None = None,
         ep_lib: str = "",
@@ -1056,6 +1176,7 @@ def create_app(
                 selected_season=selected_season,
                 open_season=open_season,
                 view="season" if view == "season" else "theme",
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=ep_year,
                 ep_lib=ep_lib,
@@ -1126,6 +1247,7 @@ def create_app(
         title_id: int,
         group_key: Annotated[str, Form()],
         status: Annotated[str, Form()],
+        ep_status: Annotated[str, Form()] = "",
         ep_theme: Annotated[str, Form()] = "",
         ep_year: Annotated[str, Form()] = "",
         ep_lib: Annotated[str, Form()] = "",
@@ -1135,8 +1257,15 @@ def create_app(
         title = _get_title(s, title_id)
         eff_status = _status(status)
         ep_year_int = int(ep_year) if ep_year.isdigit() else None
+        all_th = queries.all_themes(s)
         ctx = queries.episode_theme_context(
-            title, ep_theme=group_key, ep_year=ep_year_int, ep_lib=ep_lib, ep_q=ep_q
+            title,
+            ep_status=ep_status,
+            ep_theme=group_key,
+            ep_year=ep_year_int,
+            ep_lib=ep_lib,
+            ep_q=ep_q,
+            all_themes_list=all_th,
         )
         eps = [item.episode for g in ctx["ep_groups"] for item in g.items]
         actions.mark_episodes_batch(s, eps, eff_status, reason=f"按主题组标记（{group_key}）")
@@ -1147,6 +1276,7 @@ def create_app(
                 title,
                 None,
                 view="theme",
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=ep_year_int,
                 ep_lib=ep_lib,
@@ -1164,6 +1294,7 @@ def create_app(
         status: Annotated[str, Form()],
         scope: Annotated[str, Form()] = "library",
         view: Annotated[str, Form()] = "season",
+        ep_status: Annotated[str, Form()] = "",
         ep_theme: Annotated[str, Form()] = "",
         ep_year: Annotated[str, Form()] = "",
         ep_lib: Annotated[str, Form()] = "",
@@ -1191,6 +1322,7 @@ def create_app(
                 ep.season_id,
                 selected_season=ep.season.season_number,
                 view=view,
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=int(ep_year) if ep_year.isdigit() else None,
                 ep_lib=ep_lib,
@@ -1298,6 +1430,7 @@ def _library_ctx(
     selected_season: int | None = None,
     open_season: int | None = None,
     view: str = "theme",
+    ep_status: str = "",
     ep_theme: str = "",
     ep_year: int | None = None,
     ep_lib: str = "",
@@ -1309,11 +1442,25 @@ def _library_ctx(
     seasons = []
     for se in title.seasons:
         eps = se.episodes
-        have = sum(1 for e in eps if e.library_status == "have")
-        planned = sum(1 for e in eps if e.library_status == "planned")
-        seasons.append({"season": se, "have": have, "planned": planned, "total": len(eps)})
+        if title.per_episode:
+            inc_eps = [e for e in eps if e.tracking_status == INCLUDED]
+            have = sum(1 for e in inc_eps if e.library_status == "have")
+            planned = sum(1 for e in inc_eps if e.library_status == "planned")
+            seasons.append(
+                {
+                    "season": se,
+                    "included": len(inc_eps),
+                    "have": have,
+                    "planned": planned,
+                    "total": len(eps),
+                }
+            )
+        else:
+            have = sum(1 for e in eps if e.library_status == "have")
+            planned = sum(1 for e in eps if e.library_status == "planned")
+            seasons.append({"season": se, "have": have, "planned": planned, "total": len(eps)})
 
-    # 选定当前激活季：优先 season 号 → open_season ID → 长青/超5季取最新季，其余取第1季
+    # 选定当前激活季：优先 season 号 → open_season ID → 按集/超5季取最新季，其余取第1季
     active_season_info = None
     if seasons:
         if selected_season is not None:
@@ -1344,6 +1491,7 @@ def _library_ctx(
         ctx.update(
             queries.episode_theme_context(
                 title,
+                ep_status=ep_status,
                 ep_theme=ep_theme,
                 ep_year=ep_year,
                 ep_lib=ep_lib,

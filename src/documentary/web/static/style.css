@@ -180,7 +180,7 @@ code { background: var(--bg-subtle); border: 1px solid var(--line); padding: .04
 .rail-sub { padding-left: 3.1rem; }
 .rail-collapsible { display: grid; gap: .3rem; }
 .rail-sep { width: 1px; height: 1rem; background: var(--line-strong); margin: 0 .2rem; display: inline-block; }
-.rail-mobile-toggle { display: none; margin-left: auto; font-weight: 600; }
+.chip.rail-mobile-toggle { display: none; margin-left: auto; font-weight: 600; }
 .rail-lab {
   font-size: .74rem;
   font-weight: 700;
@@ -319,7 +319,7 @@ button.bad:hover { background: var(--bad-soft); border-color: var(--bad); }
 .btn-pill.primary:hover { background: var(--accent-hover); }
 
 /* —— 首页 Bento 概览与来源目录 —— */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.8rem, 1fr)); gap: .7rem; margin-top: .8rem; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; margin-top: .8rem; }
 .stats a {
   text-decoration: none;
   color: var(--muted);
@@ -336,7 +336,7 @@ button.bad:hover { background: var(--bad-soft); border-color: var(--bad); }
 .stats a.stat-warn { border-color: rgba(184, 110, 20, .45); background: linear-gradient(180deg, var(--warn-soft), var(--card) 55%); }
 .stats b { display: block; font-size: 1.62rem; font-weight: 700; color: var(--text); letter-spacing: -.02em; line-height: 1.18; margin-bottom: .15rem; font-variant-numeric: tabular-nums; }
 
-.source-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.1rem; }
+.source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; }
 .source-col { min-width: 0; }
 .source-col h3 { margin: 0 0 .55rem; font-size: .82rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .source-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .42rem; }
@@ -371,22 +371,10 @@ button.bad:hover { background: var(--bad-soft); border-color: var(--bad); }
 .ops-badges { display: inline-flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-left: auto; }
 .ops-body { margin-top: .85rem; padding-top: .8rem; border-top: 1px solid var(--line); }
 
-/* —— 长青栏目专页 Showcase —— */
-.evergreen-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; }
-.evergreen-card {
-  display: flex;
-  gap: 1.1rem;
-  margin-bottom: 0;
-  align-items: flex-start;
-  padding: 1.1rem;
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
-}
-.evergreen-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--line-strong); }
-.evergreen-card .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .5rem; }
-.evergreen-head h2 { margin: 0 0 .22rem; font-size: 1.18rem; }
-.evergreen-head h2 a { color: var(--text); }
-.evergreen-chips { display: flex; flex-wrap: wrap; gap: .32rem; }
-.evergreen-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: auto; padding-top: .35rem; }
+/* —— 按集精选快捷条与主题匹配单集区 —— */
+.ep-series-strip { display: flex; flex-wrap: wrap; align-items: center; gap: .38rem; margin-top: .65rem; }
+.ep-mark-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.theme-episodes-box { margin-top: 1.5rem; }
 
 /* —— 表格与徽章 —— */
 table { width: 100%; border-collapse: collapse; }
@@ -972,16 +960,17 @@ form.inline { margin: .5rem 0; display: flex; flex-wrap: wrap; gap: .45rem; alig
 @media (max-width: 760px) {
   .ep-detail-hero { grid-template-columns: 1fr; }
   .rail { position: static; }
-  .rail-mobile-toggle { display: inline-flex; }
+  .chip.rail-mobile-toggle { display: inline-flex; }
   .rail:not(.rail-mobile-open) .rail-collapsible { display: none; }
   .rail-sep { display: none; }
   .rail-sub { padding-left: 0; }
   .rail-count { margin-left: 0; }
   .topbar .search { margin-left: 0; flex-basis: 100%; }
   .topbar .search input { width: 100%; }
-  .source-grid, .evergreen-grid { grid-template-columns: 1fr; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .source-grid { grid-template-columns: 1fr; }
   .detail-hero { padding: 1rem; }
-  .detail-hero-inner, .drawer-hero, .evergreen-card { flex-direction: column; gap: 1rem; }
+  .detail-hero-inner, .drawer-hero { flex-direction: column; gap: 1rem; }
   .poster.large { width: 136px; height: 204px; }
   .poster.large.thumb-video { width: 100%; height: auto; aspect-ratio: 16 / 9; }
   .item { gap: .78rem; padding: .85rem .9rem; }

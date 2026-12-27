@@ -71,6 +71,37 @@ def set_tracking(
     return True
 
 
+def set_episode_tracking(
+    s: Session,
+    episode: Episode,
+    new: str,
+    *,
+    reason: str | None,
+    actor: str,
+    run_id: int | None = None,
+) -> bool:
+    if new not in (PENDING, INCLUDED, EXCLUDED):
+        raise ValueError(f"单集跟踪状态只能是 pending / included / excluded：{new}")
+    old = episode.tracking_status or None
+    if old == new:
+        return False
+    episode.tracking_status = new
+    s.flush()
+    s.add(
+        StatusEvent(
+            entity_type="episode",
+            entity_id=episode.id,
+            field="tracking",
+            old_value=old,
+            new_value=new,
+            reason=reason,
+            actor=actor,
+            run_id=run_id,
+        )
+    )
+    return True
+
+
 def set_library(
     s: Session,
     obj: Entity,
@@ -109,10 +140,11 @@ class LibrarySummary:
     have: int
     planned: int
     partial_notes: list[str] = field(default_factory=list)
+    pending_eps: int = 0  # 按集管理系列中待挑选的单集数
 
     @property
     def status(self) -> str:
-        """作品整体：have 全部入库 / partial 部分 / planned 有计划中 / missing / none（没有季集）"""
+        """作品整体：have / partial / planned / missing / none（无季集或未选单集）。"""
         if self.total == 0:
             return "none"
         if self.have == self.total:
@@ -126,12 +158,20 @@ class LibrarySummary:
         if self.unit == "":
             return LIBRARY_ZH.get(self.status, "")
         if self.total == 0:
+            if self.unit == "集" and self.pending_eps:
+                return f"待挑选 {self.pending_eps} 集"
             return f"没有{self.unit}"
         if self.unit == "集":
-            parts = [f"已入库 {self.have} 集"] if self.have else []
+            if self.have == self.total:
+                return f"已选 {self.total} 集均已入库"
+            if self.have:
+                parts = [f"已入库 {self.have}/{self.total} 集"]
+                if self.planned:
+                    parts.append(f"计划中 {self.planned} 集")
+                return "，".join(parts)
             if self.planned:
-                parts.append(f"计划中 {self.planned} 集")
-            return "，".join(parts) or f"未入库（共 {self.total} 集）"
+                return f"已选 {self.total} 集，计划中 {self.planned} 集"
+            return f"已选 {self.total} 集未入库"
         if self.have == self.total:
             return f"全部已入库（{self.total} 季）"
         if self.have:
@@ -226,8 +266,54 @@ def library_summaries(s: Session, titles: list[Title]) -> dict[int, LibrarySumma
         for tid, total, have, planned in counts(Season, per_season):
             out[tid] = LibrarySummary("季", total, have or 0, planned or 0, p_notes.get(tid, []))
     if per_ep:
-        for tid, total, have, planned in counts(Episode, per_ep):
-            out[tid] = LibrarySummary("集", total, have or 0, planned or 0)
+        ep_rows = s.execute(
+            select(
+                Season.title_id,
+                func.sum(case((Episode.tracking_status == INCLUDED, 1), else_=0)),
+                func.sum(
+                    case(
+                        (
+                            (Episode.tracking_status == INCLUDED)
+                            & (Episode.library_status == HAVE),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                func.sum(
+                    case(
+                        (
+                            (Episode.tracking_status == INCLUDED)
+                            & (Episode.library_status == PLANNED),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                func.sum(
+                    case(
+                        (
+                            (Episode.tracking_status == PENDING)
+                            | Episode.tracking_status.is_(None),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            )
+            .select_from(Episode)
+            .join(Season, Episode.season_id == Season.id)
+            .where(Season.title_id.in_(per_ep))
+            .group_by(Season.title_id)
+        ).all()
+        for tid, inc_total, have, planned, pend in ep_rows:
+            out[tid] = LibrarySummary(
+                "集",
+                int(inc_total or 0),
+                int(have or 0),
+                int(planned or 0),
+                pending_eps=int(pend or 0),
+            )
     for t in titles:
         if t.id in out:
             continue

@@ -1,9 +1,17 @@
 {% from "_macros.html" import lib_buttons %}
 <div class="rowlib" id="lib{{ t.id }}">
   <span class="libsum l-{{ lib.status }}">{{ lib.text }}</span>
-  {% if t.kind == "series" %}
+  {% if t.kind == "series" and t.per_episode %}
+    {% if show_copy and lib.status not in ("have", "none") %}
+      <a class="btn-sm btn-ghost" href="/title/{{ t.id }}?view=theme&ep_status=included">查看待下精选集 →</a>
+    {% elif lib.total > 0 %}
+      <a class="btn-sm btn-ghost" href="/title/{{ t.id }}?view=theme&ep_status=included">管理精选集</a>
+    {% else %}
+      <a class="btn-sm btn-ghost" href="/title/{{ t.id }}?view=theme&ep_status=pending">去挑单集 →</a>
+    {% endif %}
+  {% elif t.kind == "series" %}
     {{ lib_buttons("/library/title/" ~ t.id, None, "#lib" ~ t.id, "整部标记",
-                   "把这部作品的全部" ~ ("集（共 " ~ lib.total ~ " 集）" if t.per_episode else "季") ~ "都改成这个状态？") }}
+                   "把这部作品的全部季都改成这个状态？") }}
   {% else %}
     {{ lib_buttons("/library/title/" ~ t.id, t.library_status, "#lib" ~ t.id) }}
   {% endif %}

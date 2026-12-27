@@ -190,6 +190,13 @@ def test_to_download_sorted_by_rating(app):
     client.post("/review-group", data={"brand_id": "", "mode": "all"})  # 没有品牌的组：空操作
     with Session(engine) as s:
         bbc = s.get(Title, _id(engine, 68595)).brand_id
+        # 按集精选系列（NOVA / 工厂大揭秘）收录单集后才进入待下载
+        for tv_id in (3562, 72793):
+            ep = s.scalar(
+                select(Episode).join(Season).where(Season.title_id == _id(engine, tv_id)).limit(1)
+            )
+            ep.tracking_status = "included"
+        s.commit()
     client.post("/review-group", data={"brand_id": bbc, "mode": "all"})
     text = client.get("/to-download").text
     # 地球脉动 II（9.1）在 NOVA（7.9）前面
@@ -218,7 +225,7 @@ def test_library_marking(app):
     r = client.post(f"/library/season/{s37_id}/episodes", data={"status": "planned"}, headers=HX)
     assert "计划中 3 集" in r.text
     r = client.post(f"/library/episode/{ep1}", data={"status": "have"}, headers=HX)
-    assert "已入库 1 集" in r.text and "计划中 2 集" in r.text
+    assert "已入库 1/3 集" in r.text and "计划中 2 集" in r.text
     assert 'id="library"' in r.text and "open" in r.text
 
     text = client.get("/to-download", params={"library": "planned"}).text
